@@ -83,3 +83,50 @@ def quantized_embedding_tables(enabled: bool = True):
             "had nothing to strip: either no quantization ran, or executorch changed "
             "how it configures the weight compressor"
         )
+
+
+def explicit_reshapes(ep):
+    """
+    Replace every inferred (`-1`) size in a `view`/`reshape` with the real one.
+
+    HF attention splits and merges heads with `view(batch, seq, -1, head_dim)` and
+    `reshape(batch, seq, -1)`, and torch.export keeps that `-1` next to the dynamic
+    sequence dim. Core ML's CPU path on iOS 27 resolves it wrongly: the output is
+    right only when the sequence length equals the head count, and garbage, NaN or
+    a hang otherwise. Spelling the size out keeps the model's dynamic contract and
+    gives exact output at every length.
+
+    A static size becomes an int. A dynamic one becomes `sym_size` of a dim of the
+    input that carries the same symbol. Edits `ep` in place and returns it.
+    """
+    import torch
+
+    aten = torch.ops.aten
+    reshapes = (aten.view.default, aten.reshape.default, aten._unsafe_view.default)
+    graph = ep.graph_module.graph
+    for node in list(graph.nodes):
+        if node.op != "call_function" or node.target not in reshapes:
+            continue
+        shape = list(node.args[1])
+        inferred = [i for i, s in enumerate(shape) if isinstance(s, int) and s == -1]
+        if not inferred:
+            continue
+        (i,) = inferred
+        size = node.meta["val"].shape[i]
+        if not isinstance(size, torch.SymInt):
+            shape[i] = int(size)
+        else:
+            source = node.args[0]
+            dims = [
+                j
+                for j, d in enumerate(source.meta["val"].shape)
+                if isinstance(d, torch.SymInt) and d.node.expr == size.node.expr
+            ]
+            if not dims:
+                raise RuntimeError(f"cannot spell out the inferred size of {node.format_node()}")
+            with graph.inserting_before(node):
+                shape[i] = graph.call_function(aten.sym_size.int, (source, dims[0]))
+            shape[i].meta["val"] = size
+        node.args = (node.args[0], shape, *node.args[2:])
+    ep.graph_module.recompile()
+    return ep

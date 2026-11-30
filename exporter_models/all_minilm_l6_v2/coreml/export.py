@@ -72,6 +72,8 @@ def export(config: dict, out_dir: str) -> str:
     dynamic = {"input_ids": {1: dim}, "attention_mask": {1: dim}}
 
     ep = torch_export(module, inputs, dynamic_shapes=dynamic)
+    # iOS 27 Core ML CPU mis-resolves `-1` reshapes next to the dynamic dim.
+    ep = coreml_helpers.explicit_reshapes(ep)
     schema_json = load_and_validate_schema(_MODEL_DIR / "schema.json")
 
     # CPU_ONLY, deliberately. These graphs fail the Apple Neural Engine path
