@@ -41,23 +41,21 @@ def export(config: dict, out_dir: str) -> str:
     cfg = LlmConfig()
     cfg.base.model_class = ModelType(spec["model_class"])
     cfg.base.params = params_path
-    support = None
-    if "source" in spec:
-        support_spec = importlib.util.spec_from_file_location(
-            "lfm2_5_text_checkpoint", _MODEL_DIR / "_checkpoint.py"
-        )
-        support = importlib.util.module_from_spec(support_spec)
-        support_spec.loader.exec_module(support)
+    checkpoint_spec = importlib.util.spec_from_file_location(
+        "lfm2_5_text_checkpoint", _MODEL_DIR / "_checkpoint.py"
+    )
+    checkpoint = importlib.util.module_from_spec(checkpoint_spec)
+    checkpoint_spec.loader.exec_module(checkpoint)
+    support = checkpoint if "source" in spec else None
+    if support is not None:
         cfg.base.checkpoint, source = support.resolve(spec, size)
         support.write_assets(source, out_dir, size)
     # Runner constants come from the config -- the single source of truth.
     # export_llama derives the rest (vocab) from params.
     consts = config["variant"].get("constants", {})
-    cfg.base.metadata = json.dumps(
-        {k: consts[k] for k in ("get_bos_id", "get_eos_ids") if k in consts}
-    )
-    if support is not None:
-        cfg.base.metadata = support.metadata(config["variant"])
+    # Every size needs get_model_schema: without it RNE reads a static prefill
+    # length from the method metadata and rejects the model.
+    cfg.base.metadata = checkpoint.metadata(config["variant"])
     cfg.model.use_kv_cache = True
     cfg.model.use_sdpa_with_kv_cache = True
     if config["variant"]["precision"] == "fp16":
@@ -76,11 +74,23 @@ def export(config: dict, out_dir: str) -> str:
     cfg.export.max_context_length = consts["get_max_context_len"]
     cfg.export.output_name = out_path
 
+    import torch
+    from executorch.examples.models.llama.llama_transformer import Transformer
+
+    original_forward = Transformer.forward
+
+    def forward_float32(self, *args, **kwargs):
+        logits = original_forward(self, *args, **kwargs)
+        return logits.to(torch.float32)
+
+    Transformer.forward = forward_float32
+
     cwd = os.getcwd()
     os.chdir(tempfile.gettempdir())
     try:
         export_llama(cfg)
     finally:
+        Transformer.forward = original_forward
         os.chdir(cwd)
         os.unlink(params_path)
     return out_path
