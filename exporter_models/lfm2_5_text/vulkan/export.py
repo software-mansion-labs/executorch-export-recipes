@@ -73,10 +73,17 @@ def export(config: dict, out_dir: str) -> str:
     cfg.export.max_context_length = consts["get_max_context_len"]
     cfg.export.output_name = out_path
 
+    rewind_spec = importlib.util.spec_from_file_location(
+        "lfm2_5_text_rewind", _MODEL_DIR / "_rewind.py"
+    )
+    rewind = importlib.util.module_from_spec(rewind_spec)
+    rewind_spec.loader.exec_module(rewind)
+
     cwd = os.getcwd()
     os.chdir(tempfile.gettempdir())
     try:
-        export_llama(cfg)
+        with rewind.position_short_convolutions(cfg.export.max_context_length):
+            export_llama(cfg)
     finally:
         os.chdir(cwd)
         os.unlink(params_path)

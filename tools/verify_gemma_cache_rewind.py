@@ -1,4 +1,4 @@
-"""Check Gemma ring-cache rewind/reset in eager and exported XNNPACK execution.
+"""Check Gemma cache rewind/reset in eager and exported XNNPACK execution.
 
 Uses deterministic small random weights, so no checkpoint is required.
 Run in a Gemma export environment; --export also lowers and executes two PTEs.
@@ -23,7 +23,7 @@ from _gemma4_edge.model.transforms.kv_quant import replace_kv_cache_with_quantiz
 from _gemma4_edge.model.transforms.kv_ring import replace_sliding_kv_cache_with_ring_kv_cache  # noqa: E402
 
 
-def make_model(quantized, shared):
+def make_model(quantized, shared, ring=True):
     torch.manual_seed(123)
     Gemma4Attention.use_bshd_kv = True
     Gemma4Attention.use_bool_mask = True
@@ -45,7 +45,8 @@ def make_model(quantized, shared):
         layer.self_attn.use_broadcast_gqa = True
     if quantized:
         replace_kv_cache_with_quantized_kv_cache(model)
-    replace_sliding_kv_cache_with_ring_kv_cache(model)
+    if ring:
+        replace_sliding_kv_cache_with_ring_kv_cache(model)
     return model
 
 
@@ -58,7 +59,7 @@ def eager_runner(model, multimodal):
     return execute
 
 
-def check(make_runner, label):
+def check(make_runner, label, rewind_past_ring=False):
     generator = torch.Generator().manual_seed(456)
     ids = torch.randint(1, 128, (1, 64), generator=generator)
     branch = torch.randint(1, 128, (1, 8), generator=generator)
@@ -71,6 +72,15 @@ def check(make_runner, label):
     wanted = expected(branch, torch.arange(36, 44))
     got = actual(branch, torch.arange(36, 44))
     torch.testing.assert_close(got, wanted, atol=1e-5, rtol=1e-5, msg=label + ': rewind')
+    if rewind_past_ring:
+        # The 32-slot ring would have overwritten positions 0..15.
+        fresh = make_runner()
+        fresh(ids[:, :8], torch.arange(8))
+        actual(ids[:, 44:56], torch.arange(44, 56))
+        wanted = fresh(branch, torch.arange(8, 16))
+        got = actual(branch, torch.arange(8, 16))
+        torch.testing.assert_close(got, wanted, atol=1e-5, rtol=1e-5,
+                                  msg=label + ': rewind past ring')
     # App reset changes only caller input_pos; it does not clear model buffers.
     fresh = make_runner()
     wanted = fresh(branch, torch.arange(8))
@@ -85,7 +95,7 @@ def check(make_runner, label):
     print('PASS:', label, flush=True)
 
 
-def exported_factory(quantized):
+def exported_factory(quantized, ring):
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.exir import EdgeCompileConfig, ExecutorchBackendConfig, to_edge_transform_and_lower
     from executorch.exir.passes.init_mutable_pass import InitializedMutableBufferPass
@@ -93,7 +103,7 @@ def exported_factory(quantized):
     from _gemma4_edge.export.pipeline import _INIT_MUTABLE_BUFFERS
 
     apply_patches(dynamic_kv_slice=True)
-    model = make_model(quantized, True)
+    model = make_model(quantized, shared=ring, ring=ring)
     ids = torch.ones((1, 8), dtype=torch.int64)
     seq = torch.export.Dim('seq', min=1, max=16)
     ep = torch.export.export(model, (ids, torch.arange(8)),
@@ -126,9 +136,13 @@ def main():
                 for multimodal in (False, True):
                     check(lambda: eager_runner(make_model(quantized, shared), multimodal),
                         f'eager int8={quantized} shared={shared} multimodal={multimodal}')
-        if args.export:
-            for quantized in (False, True):
-                check(exported_factory(quantized), f'XNNPACK PTE int8={quantized} shared=True')
+        for quantized in (False, True):
+            check(lambda: eager_runner(make_model(quantized, shared=False, ring=False), False),
+                  f'eager absolute positions int8={quantized}', rewind_past_ring=True)
+            if args.export:
+                check(exported_factory(quantized, ring=True), f'XNNPACK PTE ring int8={quantized}')
+                check(exported_factory(quantized, ring=False), f'XNNPACK PTE absolute positions int8={quantized}',
+                      rewind_past_ring=True)
 
 
 if __name__ == '__main__':

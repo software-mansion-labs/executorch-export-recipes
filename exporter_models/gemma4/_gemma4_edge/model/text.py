@@ -506,11 +506,8 @@ class Gemma4Attention(nn.Module):
         # values, distinct buffers — correctness preserved at ~2× cache
         # memory cost.
         self.kv_cache = KVCache(batch_size, max_seq_len, self.num_kv_heads, self.head_dim, dtype)
-        if Gemma4Attention.use_jit_mask and self.is_global:
-            # Skip the static buffer — `_jit_causal_mask_rows` regenerates
-            # the [S, max_seq_len] rows per forward. Keep `self.mask = None`
-            # so attribute access stays valid; the forward branches check
-            # `use_jit_mask and self.is_global` before touching it.
+        if Gemma4Attention.use_jit_mask:
+            # Generate only the mask rows for this chunk during forward.
             self.mask = None
             return
         if Gemma4Attention.use_bool_mask:
@@ -544,14 +541,15 @@ class Gemma4Attention(nn.Module):
 
     def _jit_causal_mask_rows(self, input_pos: torch.Tensor) -> torch.Tensor:
         """Rebuild the `[S, max_seq_len]` slice that `self.mask[input_pos]`
-        would produce for a global (full-attention) layer, without storing
-        the static buffer. `input_pos` is shape `(S,)`. Returns a bool tensor
+        would produce, without storing the static buffer. `input_pos` is shape `(S,)`. Returns a bool tensor
         when `use_bool_mask` is set, otherwise an additive fp tensor with
         `-inf` at masked positions."""
         max_len = self._max_seq_len
         col = torch.arange(max_len, device=input_pos.device)
         row = input_pos.unsqueeze(-1)
         bool_mask = col.unsqueeze(0) > row
+        if not self.is_global:
+            bool_mask = bool_mask | (row - col >= self.config.sliding_window)
         if Gemma4Attention.use_bool_mask:
             return bool_mask
         return torch.where(
@@ -637,7 +635,7 @@ class Gemma4Attention(nn.Module):
                 mask_2d = src_cache.make_attention_mask(
                     input_pos, precomputed_mask=ring_mask,
                 )
-            elif Gemma4Attention.use_jit_mask and self.is_global:
+            elif Gemma4Attention.use_jit_mask:
                 mask_2d = self._jit_causal_mask_rows(input_pos)
             else:
                 mask_2d = self.mask[input_pos]
@@ -767,7 +765,7 @@ class Gemma4Attention(nn.Module):
                 ring_mask = src_cache.make_attention_mask(input_pos)
                 attn_weights = attn_weights + ring_mask.unsqueeze(0).unsqueeze(0)
             else:
-                if Gemma4Attention.use_jit_mask and self.is_global:
+                if Gemma4Attention.use_jit_mask:
                     mask_row = self._jit_causal_mask_rows(input_pos)
                 else:
                     mask_row = self.mask[input_pos]

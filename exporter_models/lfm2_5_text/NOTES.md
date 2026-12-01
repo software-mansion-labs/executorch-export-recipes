@@ -255,3 +255,12 @@ the corresponding runs measured 5.5 and 4.9 tok/s. Reports and artifact hashes
 are published alongside the models in `2_6b/validation.json` and
 `2_6b/export_manifest.json` at `v0.11.0`
 (commit `59878269872c648d22f9e6815a4d4890d9728485`).
+
+## Short-convolution rewinds
+
+The export patch threads the runner's absolute token position into the
+upstream ShortConvBlock. Each layer stores one gated activation per context
+position and reads the preceding two activations, with zero padding before
+position zero. Replay can branch from any valid cached prefix. This adds
+`max_context_len × hidden_size × sizeof(dtype)` bytes of history per
+convolution layer. The same cache rule is used by XNNPACK, MLX and Vulkan.
