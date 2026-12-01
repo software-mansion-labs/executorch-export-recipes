@@ -19,7 +19,9 @@ def _load_params():
 
 
 def export(config: dict, out_dir: str) -> str:
-    from executorch.examples.models.llama.export_llama_lib import export_llama
+    from unittest.mock import patch
+
+    from executorch.examples.models.llama import export_llama_lib
     from executorch.extension.llm.export.config.llm_config import (
         DtypeOverride, LlmConfig, ModelType,
     )
@@ -79,11 +81,25 @@ def export(config: dict, out_dir: str) -> str:
     rewind = importlib.util.module_from_spec(rewind_spec)
     rewind_spec.loader.exec_module(rewind)
 
+    original_partitioner = export_llama_lib.get_vulkan_partitioner
+
+    def get_vulkan_partitioner(*args, **kwargs):
+        # The Vulkan delegate may prepack this mutable buffer as a tensor
+        # reference, which its standalone update_cache kernel cannot update.
+        partitioner = original_partitioner(*args, **kwargs)
+        partitioner.nn_module_blocklist = (partitioner.nn_module_blocklist or set()) | {
+            rewind.PortableConvHistory.__name__,
+        }
+        return partitioner
+
     cwd = os.getcwd()
     os.chdir(tempfile.gettempdir())
     try:
-        with rewind.position_short_convolutions(cfg.export.max_context_length):
-            export_llama(cfg)
+        with (
+            rewind.position_short_convolutions(cfg.export.max_context_length, vulkan=True),
+            patch.object(export_llama_lib, "get_vulkan_partitioner", get_vulkan_partitioner),
+        ):
+            export_llama_lib.export_llama(cfg)
     finally:
         os.chdir(cwd)
         os.unlink(params_path)

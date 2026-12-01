@@ -264,3 +264,5 @@ position and reads the preceding two activations, with zero padding before
 position zero. Replay can branch from any valid cached prefix. This adds
 `max_context_len × hidden_size × sizeof(dtype)` bytes of history per
 convolution layer. The same cache rule is used by XNNPACK, MLX and Vulkan.
+Vulkan keeps convolution-history reads and writes on the portable CPU path
+so the delegate cannot prepack the mutable buffer as a constant reference.
