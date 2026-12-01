@@ -87,8 +87,6 @@ def export(config: dict, out_dir: str) -> str:
             )
         return out
 
-    Transformer.forward = patched_forward
-
     rewind_spec = importlib.util.spec_from_file_location(
         "lfm2_5_text_rewind", _MODEL_DIR / "_rewind.py"
     )
@@ -98,6 +96,7 @@ def export(config: dict, out_dir: str) -> str:
     cwd = os.getcwd()
     os.chdir(tempfile.gettempdir())
     try:
+        Transformer.forward = patched_forward
         with rewind.position_short_convolutions(cfg.export.max_context_length, mlx=True):
             export_llama(cfg)
     finally:

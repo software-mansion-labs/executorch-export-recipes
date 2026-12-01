@@ -83,8 +83,6 @@ def export(config: dict, out_dir: str) -> str:
         logits = original_forward(self, tokens, attn_options, h)
         return logits.to(torch.float32)
 
-    Transformer.forward = forward_float32
-
     rewind_spec = importlib.util.spec_from_file_location(
         "lfm2_5_text_rewind", _MODEL_DIR / "_rewind.py"
     )
@@ -94,6 +92,7 @@ def export(config: dict, out_dir: str) -> str:
     cwd = os.getcwd()
     os.chdir(tempfile.gettempdir())
     try:
+        Transformer.forward = forward_float32
         with rewind.position_short_convolutions(cfg.export.max_context_length):
             export_llama(cfg)
     finally:
