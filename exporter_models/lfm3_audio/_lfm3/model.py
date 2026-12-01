@@ -219,18 +219,31 @@ class ShortConv(nn.Module):
         self.x_proj = nn.Linear(d, d, bias=cfg.conv_bias)
         self.conv = nn.Conv1d(d, d, kernel_size=L, groups=d, padding=0, bias=cfg.conv_bias)
         self.out_proj = nn.Linear(d, d, bias=cfg.conv_bias)
-        self.register_buffer("conv_state", torch.zeros(1, d, L - 1), persistent=False)
+        self.attn_impl = cfg.attn_impl
+        ctx = cfg.max_context_len
+        shape = (1, 1, ctx, d) if cfg.attn_impl == "mlx" else (1, ctx, 1, d)
+        self.register_buffer("conv_history", torch.zeros(shape), persistent=False)
 
-    def forward(self, x):
-        T = x.size(1)
-        Bg = self.B_proj(x).transpose(-1, -2)
-        Cg = self.C_proj(x).transpose(-1, -2)
-        xx = self.x_proj(x).transpose(-1, -2)
-        Bx = torch.cat([self.conv_state, Bg * xx], dim=-1)
-        with torch.no_grad():
-            self.conv_state.copy_(Bx[..., -(self.L - 1):])
-        y = Cg * self.conv(Bx)[..., :T]
-        return self.out_proj(y.transpose(-1, -2).contiguous())
+    def forward(self, x, start_pos):
+        bx = self.B_proj(x) * self.x_proj(x)
+        # One activation per token position retains the left context of any
+        # prefix. Mask negative positions to give a fresh sequence zero padding.
+        positions = start_pos + torch.arange(1 - self.L, 0, device=x.device)
+        if self.attn_impl == "mlx":
+            torch.ops.mlx.kv_cache_update(self.conv_history, bx.unsqueeze(1), start_pos)
+            previous = self.conv_history.index_select(2, positions.clamp_min(0)).squeeze(1)
+            previous = previous.masked_fill(positions.view(1, -1, 1) < 0, 0)
+        else:
+            previous = self.conv_history.index_select(1, positions.clamp_min(0))
+            previous = previous.masked_fill(positions.view(1, -1, 1, 1) < 0, 0).squeeze(2)
+            values = bx.unsqueeze(2).contiguous()
+            if self.attn_impl == "eager":
+                self.conv_history[:, start_pos : start_pos + x.size(1)].copy_(values)
+            else:
+                torch.ops.llama.update_cache(values, self.conv_history, start_pos)
+        padded = torch.cat((previous, bx), dim=1).transpose(1, 2)
+        y = self.C_proj(x).transpose(1, 2) * self.conv(padded)
+        return self.out_proj(y.transpose(1, 2).contiguous())
 
 
 class DecoderLayer(nn.Module):
@@ -252,7 +265,7 @@ class DecoderLayer(nn.Module):
     def forward(self, x, rope, start_pos, window_mask):
         h = self.operator_norm(x)
         if self.layer_type == "conv":
-            h = self.conv(h)
+            h = self.conv(h, start_pos)
         else:
             cos, sin = rope[self.layer_type]
             h = self.self_attn(h, cos, sin, start_pos, window_mask)

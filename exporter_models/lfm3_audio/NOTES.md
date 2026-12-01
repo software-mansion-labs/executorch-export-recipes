@@ -58,3 +58,10 @@ log-mel front end kept fp32 and the encoder RoPE built in-graph (MLX keeps a
 `[:T]` slice of a constant table at its full length).
 
 No Vulkan export: see `lfm3_text/NOTES.md`.
+
+## Decoder cache rewinds
+
+The text decoder saves the gated short-convolution input at each absolute token
+position. This lets a decoder call reuse the preceding activations after a
+rewind. Starting at zero uses zero left padding. The audio encoder, suppressed
+logit IDs, and attention KV-cache geometry are unchanged.

@@ -85,5 +85,5 @@ def build(
 @torch.no_grad()
 def reset_state(model: torch.nn.Module) -> None:
     for name, buf in model.named_buffers():
-        if name.endswith(("k_cache", "v_cache", "conv_state")):
+        if name.endswith(("k_cache", "v_cache", "conv_history")):
             buf.zero_()

@@ -66,6 +66,7 @@ from executorch.examples.models.llama.source_transformation.quantize import (
 from executorch.examples.models.llama.source_transformation.sdpa import (
     replace_sdpa_with_custom_op,
 )
+from ._rewind import position_short_convolutions, PortableConvHistory
 from .model import (
     FIXED_H,
     FIXED_W,
@@ -276,6 +277,7 @@ def _vulkan_partitioner():
     return VulkanPartitioner(
         compile_options={"require_dynamic_shapes": True},
         operator_blocklist=blocklist,
+        nn_module_blocklist={PortableConvHistory.__name__},
     )
 
 
@@ -621,7 +623,8 @@ def export_all(
         max_context_len=max_context_len,
         params_path=params_path,
     )
-    lfm2 = lfm2_model.get_eager_model()
+    with position_short_convolutions(max_context_len, vulkan=True):
+        lfm2 = lfm2_model.get_eager_model()
     if dtype != DType.fp32:
         lfm2 = lfm2.to(dtype.to_torch_dtype())
 

@@ -56,3 +56,10 @@ that says "SALE NOW ON" are displayed on poles in front of a building.").
 The XNNPACK file is large because the vision tower is fp32 (~0.8 GB).
 
 No Vulkan export: see `lfm3_text/NOTES.md`.
+
+## Decoder cache rewinds
+
+The text decoder saves the gated short-convolution input at each absolute token
+position. This lets a decoder call reuse the preceding activations after a
+rewind. Starting at zero uses zero left padding. The vision encoder and
+attention KV-cache geometry are unchanged.

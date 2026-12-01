@@ -41,6 +41,7 @@ from executorch.backends.xnnpack.partition.xnnpack_partitioner import (
     XnnpackPartitioner,
 )
 
+from ._rewind import position_short_convolutions
 from .model import (
     Lfm2p5VlModel,
     MAX_SEQ_LEN,
@@ -216,7 +217,8 @@ def export_all(
     # Build the full_attention layers with the MLX-optimized attention.
     lfm2_model.text_model_args.attention_type = "mlx"
 
-    lfm2 = lfm2_model.get_eager_model()
+    with position_short_convolutions(max_context_len, mlx=True):
+        lfm2 = lfm2_model.get_eager_model()
     if dtype != DType.fp32:
         lfm2 = lfm2.to(dtype.to_torch_dtype())
     # The vision tower mis-lowers in bf16 on the iOS MLX delegate (cosine ~0.40

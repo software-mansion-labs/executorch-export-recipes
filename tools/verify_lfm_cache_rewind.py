@@ -3,6 +3,7 @@
 Run in an ExecuTorch export environment. No checkpoint is required.
 """
 
+import argparse
 from pathlib import Path
 import sys
 
@@ -14,11 +15,17 @@ from executorch.exir import EdgeCompileConfig, to_edge_transform_and_lower
 from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
 
 ROOT = Path(__file__).resolve().parents[1] / "exporter_models"
-sys.path.insert(0, str(ROOT / "lfm2_5_text"))
-sys.path.insert(0, str(ROOT / "lfm3_text"))
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--recipe", choices=("text", "vl", "audio"), default="text")
+args = parser.parse_args()
+sys.path.insert(0, str(ROOT / f"lfm3_{args.recipe}"))
 
-from _rewind import position_short_convolutions  # noqa: E402
 from _lfm3.model import Lfm3TextConfig, ShortConv  # noqa: E402
+
+if args.recipe != "audio":
+    directory = ROOT / ("lfm2_5_vl/_lfm2_5_vl" if args.recipe == "vl" else "lfm2_5_text")
+    sys.path.insert(0, str(directory))
+    from _rewind import position_short_convolutions
 
 CONTEXT = 64
 DIM = 32
@@ -122,7 +129,8 @@ def check(make_runner, dtype, label):
 def main():
     torch.set_num_threads(2)
     with torch.no_grad():
-        for cls in (Lfm25, Lfm3):
+        models = (Lfm3,) if args.recipe == "audio" else (Lfm25, Lfm3)
+        for cls in models:
             for dtype in (torch.float32, torch.float16):
                 model = make_model(cls).to(dtype)
                 if cls is Lfm3:
