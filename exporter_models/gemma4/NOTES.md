@@ -94,8 +94,11 @@ The XNNPACK text recipe retains int8 K/V at absolute positions for the
 configured 4,096-token context. Its sliding attention mask still applies the
 512-token receptive field. A runner can rewind to any position in a valid
 cached prefix, including after advancing past the former 1,024-token ring.
-Retaining the full prefix increases the sliding K/V allocation. MLX and Vulkan
-text recipes already address their cache by absolute position.
+Retaining the full prefix adds about 18 MiB of int8 K/V storage across the
+12 sliding donors, plus their quantization parameters. The XNNPACK decoder
+only dequantizes the span visible to the current chunk, at most 1,023 positions
+for the configured 512-token prefill. MLX and Vulkan text recipes already
+address their cache by absolute position.
 
 `tools/verify_gemma_cache_rewind.py --export` covers long rewinds, position-zero
 restarts and subsequent appends on small eager and XNNPACK programs.

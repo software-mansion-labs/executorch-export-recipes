@@ -44,7 +44,9 @@ def make_model(quantized, shared, ring=True):
         layer.self_attn.use_custom_sdpa = True
         layer.self_attn.use_broadcast_gqa = True
     if quantized:
-        replace_kv_cache_with_quantized_kv_cache(model)
+        replace_kv_cache_with_quantized_kv_cache(
+            model, max_sliding_prefill_len=None if ring else 16,
+        )
     if ring:
         replace_sliding_kv_cache_with_ring_kv_cache(model)
     return model
@@ -92,6 +94,28 @@ def check(make_runner, label, rewind_past_ring=False):
         fresh(ids[:, 8:16], torch.arange(8, 16)),
         atol=1e-5, rtol=1e-5, msg=label + ': append after reset',
     )
+    if rewind_past_ring:
+        # Exercise the fixed read span at the far end of the context.
+        for start in range(16, 128, 16):
+            tokens = (ids.repeat(1, 2))[:, start:start + 16]
+            positions = torch.arange(start, start + 16)
+            torch.testing.assert_close(actual(tokens, positions), fresh(tokens, positions),
+                                       atol=1e-5, rtol=1e-5, msg=label + ': context end')
+    print('PASS:', label, flush=True)
+
+
+def check_sequential_parity(ring_factory, absolute_factory, label):
+    generator = torch.Generator().manual_seed(740)
+    ids = torch.randint(1, 128, (1, 128), generator=generator)
+    ring, absolute = ring_factory(), absolute_factory()
+    for start, end in ((0, 1), (1, 17), (17, 26), (26, 42), (42, 43),
+                       (43, 59), (59, 75), (75, 91), (91, 107), (107, 123), (123, 128)):
+        chunk = ids[:, start:end]
+        positions = torch.arange(start, end)
+        torch.testing.assert_close(
+            absolute(chunk, positions), ring(chunk, positions),
+            atol=1e-5, rtol=1e-5, msg=label + ': sequential parity',
+        )
     print('PASS:', label, flush=True)
 
 
@@ -137,12 +161,22 @@ def main():
                     check(lambda: eager_runner(make_model(quantized, shared), multimodal),
                         f'eager int8={quantized} shared={shared} multimodal={multimodal}')
         for quantized in (False, True):
-            check(lambda: eager_runner(make_model(quantized, shared=False, ring=False), False),
-                  f'eager absolute positions int8={quantized}', rewind_past_ring=True)
+            def eager_absolute():
+                return eager_runner(make_model(quantized, shared=False, ring=False), False)
+
+            def eager_ring():
+                return eager_runner(make_model(quantized, shared=True), False)
+
+            check(eager_absolute, f'eager absolute positions int8={quantized}', rewind_past_ring=True)
+            check_sequential_parity(eager_ring, eager_absolute, f'eager sequential int8={quantized}')
             if args.export:
-                check(exported_factory(quantized, ring=True), f'XNNPACK PTE ring int8={quantized}')
-                check(exported_factory(quantized, ring=False), f'XNNPACK PTE absolute positions int8={quantized}',
+                exported_ring = exported_factory(quantized, ring=True)
+                exported_absolute = exported_factory(quantized, ring=False)
+                check(exported_ring, f'XNNPACK PTE ring int8={quantized}')
+                check(exported_absolute, f'XNNPACK PTE absolute positions int8={quantized}',
                       rewind_past_ring=True)
+                check_sequential_parity(exported_ring, exported_absolute,
+                                        f'XNNPACK PTE sequential int8={quantized}')
 
 
 if __name__ == '__main__':

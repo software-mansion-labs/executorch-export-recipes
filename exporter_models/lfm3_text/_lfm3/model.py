@@ -232,14 +232,15 @@ class ShortConv(nn.Module):
         if self.attn_impl == "mlx":
             torch.ops.mlx.kv_cache_update(self.conv_history, bx.unsqueeze(1), start_pos)
             previous = self.conv_history.index_select(2, positions.clamp_min(0)).squeeze(1)
+            previous = previous.masked_fill(positions.view(1, -1, 1) < 0, 0)
         else:
+            previous = self.conv_history.index_select(1, positions.clamp_min(0))
+            previous = previous.masked_fill(positions.view(1, -1, 1, 1) < 0, 0).squeeze(2)
             values = bx.unsqueeze(2).contiguous()
             if self.attn_impl == "eager":
                 self.conv_history[:, start_pos : start_pos + x.size(1)].copy_(values)
             else:
                 torch.ops.llama.update_cache(values, self.conv_history, start_pos)
-            previous = self.conv_history.index_select(1, positions.clamp_min(0)).squeeze(2)
-        previous = previous.masked_fill(positions.view(1, -1, 1) < 0, 0)
         padded = torch.cat((previous, bx), dim=1).transpose(1, 2)
         y = self.C_proj(x).transpose(1, 2) * self.conv(padded)
         return self.out_proj(y.transpose(1, 2).contiguous())

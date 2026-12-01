@@ -29,12 +29,13 @@ def position_short_convolutions(max_context_len: int, *, mlx: bool = False):
             if mlx:
                 torch.ops.mlx.kv_cache_update(conv.conv_history, bx.unsqueeze(1), pos.item())
                 previous = conv.conv_history.index_select(2, positions.clamp_min(0)).squeeze(1)
+                previous = previous.masked_fill(positions.view(1, -1, 1) < 0, 0)
             else:
+                previous = conv.conv_history.index_select(1, positions.clamp_min(0))
+                previous = previous.masked_fill(positions.view(1, -1, 1, 1) < 0, 0).squeeze(2)
                 torch.ops.llama.update_cache(
                     bx.unsqueeze(2).contiguous(), conv.conv_history, pos.item()
                 )
-                previous = conv.conv_history.index_select(1, positions.clamp_min(0)).squeeze(2)
-            previous = previous.masked_fill(positions.view(1, -1, 1) < 0, 0)
             padded = torch.cat((previous, bx), dim=1).transpose(1, 2)
             result = conv.conv(padded) * conv.C_proj(h).transpose(1, 2)
             h = x + conv.out_proj(result.transpose(1, 2).contiguous())

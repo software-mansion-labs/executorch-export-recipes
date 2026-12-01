@@ -187,6 +187,7 @@ def export(config: dict, out_dir: str) -> str:
             use_rsqrt=USE_RSQRT,
             int8_kv_cache=INT8_KV_CACHE,
             ring_kv_cache=RING_KV_CACHE,
+            windowed_kv_cache=True,
             return_last_only=RETURN_LAST_ONLY,
         ),
         # LLM runner constants come from config.json, the single source of
