@@ -112,10 +112,14 @@ def check_sequential_parity(ring_factory, absolute_factory, label):
                        (43, 59), (59, 75), (75, 91), (91, 107), (107, 123), (123, 128)):
         chunk = ids[:, start:end]
         positions = torch.arange(start, end)
+        actual, expected = absolute(chunk, positions), ring(chunk, positions)
+        # Ring wrap changes the order of the FP32 SDPA reduction. Keep a
+        # separate tolerance from replay, where the layout is identical.
         torch.testing.assert_close(
-            absolute(chunk, positions), ring(chunk, positions),
-            atol=1e-5, rtol=1e-5, msg=label + ': sequential parity',
+            actual, expected, atol=1e-4, rtol=1e-5,
+            msg=lambda detail: f"{label} positions {start}:{end}: {detail}",
         )
+        torch.testing.assert_close(actual.argmax(dim=-1), expected.argmax(dim=-1))
     print('PASS:', label, flush=True)
 
 
