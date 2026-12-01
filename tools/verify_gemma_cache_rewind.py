@@ -104,7 +104,7 @@ def check(make_runner, label, rewind_past_ring=False):
     print('PASS:', label, flush=True)
 
 
-def check_sequential_parity(ring_factory, absolute_factory, label):
+def check_sequential_parity(ring_factory, absolute_factory, label, *, exact):
     generator = torch.Generator().manual_seed(740)
     ids = torch.randint(1, 128, (1, 128), generator=generator)
     ring, absolute = ring_factory(), absolute_factory()
@@ -113,10 +113,11 @@ def check_sequential_parity(ring_factory, absolute_factory, label):
         chunk = ids[:, start:end]
         positions = torch.arange(start, end)
         actual, expected = absolute(chunk, positions), ring(chunk, positions)
-        # Ring wrap changes the order of the FP32 SDPA reduction. Keep a
-        # separate tolerance from replay, where the layout is identical.
+        # Quantized sliding attention retains the ring order. The plain
+        # float cache reads in position order, changing the SDPA reduction.
+        atol, rtol = (0, 0) if exact else (1e-4, 1e-5)
         torch.testing.assert_close(
-            actual, expected, atol=1e-4, rtol=1e-5,
+            actual, expected, atol=atol, rtol=rtol,
             msg=lambda detail: f"{label} positions {start}:{end}: {detail}",
         )
         torch.testing.assert_close(actual.argmax(dim=-1), expected.argmax(dim=-1))
@@ -172,7 +173,8 @@ def main():
                 return eager_runner(make_model(quantized, shared=True), False)
 
             check(eager_absolute, f'eager absolute positions int8={quantized}', rewind_past_ring=True)
-            check_sequential_parity(eager_ring, eager_absolute, f'eager sequential int8={quantized}')
+            check_sequential_parity(eager_ring, eager_absolute,
+                                    f'eager sequential int8={quantized}', exact=quantized)
             if args.export:
                 exported_ring = exported_factory(quantized, ring=True)
                 exported_absolute = exported_factory(quantized, ring=False)
@@ -180,7 +182,7 @@ def main():
                 check(exported_absolute, f'XNNPACK PTE absolute positions int8={quantized}',
                       rewind_past_ring=True)
                 check_sequential_parity(exported_ring, exported_absolute,
-                                        f'XNNPACK PTE sequential int8={quantized}')
+                                        f'XNNPACK PTE sequential int8={quantized}', exact=quantized)
 
 
 if __name__ == '__main__':
