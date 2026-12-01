@@ -279,3 +279,11 @@ all other files, previous tags and main are unchanged. Local publication
 manifests and checks are saved under the artifact's `publication/` directory.
 The numerical threshold and unmet checks above remain recorded unchanged;
 publication approval does not establish broader task-quality verification.
+
+## Decoder cache rewinds
+
+XNNPACK retains sliding-layer K/V at absolute positions throughout the
+4,096-token context. Attention still uses its 512-token window. The decoder
+reads the relevant span in the original ring's slot order to preserve numerical
+parity during uninterrupted decode. Rewinding can reconstruct the prefix from
+the retained K/V entries.

@@ -12,8 +12,9 @@ import torch
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parents[1])
 parser.add_argument('--export', action='store_true')
+parser.add_argument('--model', choices=('gemma4', 'gemma4_omni'), default='gemma4')
 args = parser.parse_args()
-sys.path.insert(0, str(args.source_root / 'exporter_models/gemma4'))
+sys.path.insert(0, str(args.source_root / 'exporter_models' / args.model))
 
 from executorch.runtime import Runtime  # noqa: E402
 import executorch.kernels.quantized  # noqa: F401,E402
@@ -124,7 +125,7 @@ def check_sequential_parity(ring_factory, absolute_factory, label, *, exact):
     print('PASS:', label, flush=True)
 
 
-def exported_factory(quantized, ring):
+def exported_factory(quantized, ring, multimodal):
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.exir import EdgeCompileConfig, ExecutorchBackendConfig, to_edge_transform_and_lower
     from executorch.exir.passes.init_mutable_pass import InitializedMutableBufferPass
@@ -135,8 +136,23 @@ def exported_factory(quantized, ring):
     model = make_model(quantized, shared=ring, ring=ring)
     ids = torch.ones((1, 8), dtype=torch.int64)
     seq = torch.export.Dim('seq', min=1, max=16)
-    ep = torch.export.export(model, (ids, torch.arange(8)),
-        dynamic_shapes={'input_ids': {1: seq}, 'input_pos': {0: seq}}, strict=False)
+    class Decoder(torch.nn.Module):
+        def forward(self, embeds, ple, input_pos):
+            return self.model.decode_from_embeds(embeds, ple, input_pos)
+
+    if multimodal:
+        decoder = Decoder()
+        decoder.model = model
+        embeds, ple = model.embed_for_export(ids)
+        ep = torch.export.export(
+            decoder, (embeds, ple, torch.arange(8)),
+            dynamic_shapes=({1: seq}, {1: seq}, {0: seq}), strict=False,
+        )
+        with torch.no_grad():
+            token_embeds, token_ple = model.embed_for_export(torch.arange(128).view(1, -1))
+    else:
+        ep = torch.export.export(model, (ids, torch.arange(8)),
+            dynamic_shapes={'input_ids': {1: seq}, 'input_pos': {0: seq}}, strict=False)
     model.reset_caches()
     edge = to_edge_transform_and_lower(ep, partitioner=[XnnpackPartitioner()],
         compile_config=EdgeCompileConfig(_check_ir_validity=False))
@@ -152,13 +168,17 @@ def exported_factory(quantized, ring):
         method = program.load_method('forward')
         def execute(ids, pos):
             _ = program  # Keep the program and its backing storage alive.
-            return method.execute([ids.contiguous(), pos])[0].clone()
+            inputs = [ids.contiguous(), pos]
+            if multimodal:
+                inputs = [token_embeds[0, ids].contiguous(), token_ple[0, ids].contiguous(), pos]
+            return method.execute(inputs)[0].clone()
         return execute
     return factory
 
 
 def main():
     torch.set_num_threads(4)
+    multimodal_export = args.model == "gemma4_omni"
     with torch.no_grad():
         for quantized in (False, True):
             for shared in (False, True):
@@ -167,17 +187,17 @@ def main():
                         f'eager int8={quantized} shared={shared} multimodal={multimodal}')
         for quantized in (False, True):
             def eager_absolute():
-                return eager_runner(make_model(quantized, shared=False, ring=False), False)
+                return eager_runner(make_model(quantized, shared=False, ring=False), multimodal_export)
 
             def eager_ring():
-                return eager_runner(make_model(quantized, shared=True), False)
+                return eager_runner(make_model(quantized, shared=True), multimodal_export)
 
             check(eager_absolute, f'eager absolute positions int8={quantized}', rewind_past_ring=True)
             check_sequential_parity(eager_ring, eager_absolute,
                                     f'eager sequential int8={quantized}', exact=quantized)
             if args.export:
-                exported_ring = exported_factory(quantized, ring=True)
-                exported_absolute = exported_factory(quantized, ring=False)
+                exported_ring = exported_factory(quantized, ring=True, multimodal=multimodal_export)
+                exported_absolute = exported_factory(quantized, ring=False, multimodal=multimodal_export)
                 check(exported_ring, f'XNNPACK PTE ring int8={quantized}')
                 check(exported_absolute, f'XNNPACK PTE absolute positions int8={quantized}',
                       rewind_past_ring=True)
