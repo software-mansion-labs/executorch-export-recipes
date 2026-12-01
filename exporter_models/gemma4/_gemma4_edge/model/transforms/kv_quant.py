@@ -129,23 +129,20 @@ class Gemma4WindowedQuantizedKVCache(Gemma4QuantizedKVCache):
     def __init__(self, *, window_size, max_prefill_len, **kwargs):
         super().__init__(**kwargs)
         self.window_size = window_size
-        self.read_len = min(self.max_context_length, window_size + max_prefill_len - 1)
+        self.read_len = min(self.max_context_length, window_size + max_prefill_len)
 
-    def _window_start(self, input_pos):
-        # Keep a fixed shape near both context boundaries, including when a
-        # multi-token chunk starts in the last window.
-        return (input_pos[0] - self.window_size + 1).clamp(
-            min=0, max=self.max_context_length - self.read_len,
-        )
-
-    def _positions(self, start):
-        return start + torch.arange(self.read_len, device=start.device)
+    def _positions(self, input_pos):
+        # Present the latest span in the same slot order as the original ring.
+        # This preserves SDPA's reduction order while backing the slots with
+        # absolute positions, so they can be rebuilt after a rewind.
+        end = input_pos[-1]
+        slots = torch.arange(self.read_len, device=input_pos.device)
+        return end - (end - slots).remainder(self.read_len)
 
     def _update_and_return_float_values(self, input_pos, k_val, v_val, indices=None):
         self._quantize_and_update(input_pos, k_val, v_val, indices)
-        start = self._window_start(input_pos)
-        positions = self._positions(start)
-        write_positions = input_pos - start
+        positions = self._positions(input_pos).clamp_min(0)
+        write_positions = input_pos.remainder(self.read_len)
 
         def read(cache, scales, zero_points, new_values):
             decoded = torch.ops.quantized_decomposed.dequantize_per_token(
@@ -166,9 +163,9 @@ class Gemma4WindowedQuantizedKVCache(Gemma4QuantizedKVCache):
         )
 
     def make_attention_mask(self, input_pos):
-        positions = self._positions(self._window_start(input_pos))
+        positions = self._positions(input_pos)
         delta = input_pos.unsqueeze(1) - positions
-        return (delta < 0) | (delta >= self.window_size)
+        return (positions < 0) | (delta < 0) | (delta >= self.window_size)
 
 def replace_kv_cache_with_quantized_kv_cache(
     module: nn.Module, *, max_sliding_prefill_len: int | None = None,
