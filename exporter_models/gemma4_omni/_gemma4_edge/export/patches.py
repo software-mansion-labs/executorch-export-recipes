@@ -113,10 +113,10 @@ def _p3_dim_order_symint() -> bool:
     _orig = _exir_tensor.dim_order_from_stride
     _orig_dim_order_from_stride = _orig
 
-    def _patched_dim_order(stride):
+    def _patched_dim_order(stride, *args, **kwargs):
         if any(isinstance(s, torch.SymInt) for s in stride):
             return tuple(range(len(stride)))
-        return _orig(stride)
+        return _orig(stride, *args, **kwargs)
 
     _exir_tensor.dim_order_from_stride = _patched_dim_order
     _applied.add(P3_DIM_ORDER_SYMINT)
