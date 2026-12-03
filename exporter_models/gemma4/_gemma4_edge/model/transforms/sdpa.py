@@ -56,6 +56,27 @@ def _sdpa_with_kv_cache(q, k, v, k_cache, v_cache, start_pos, seq_len, mask4d, i
     # did not, and the Vulkan fp16 promotion leaves q in fp32 here.
     dtype = k_cache.dtype
     mask = None if mask4d is None else mask4d.reshape(seq_len, mask4d.shape[-1]).to(dtype)
+    if not torch.compiler.is_compiling():
+        # The portable ExecuTorch kernel does not handle the Vulkan FP16
+        # mask, so evaluate the same cache update and attention in PyTorch.
+        end = start_pos + seq_len
+        k_cache[:, start_pos:end].copy_(k)
+        v_cache[:, start_pos:end].copy_(v)
+        if mask is None:
+            mask = torch.arange(end, device=q.device) <= torch.arange(
+                start_pos, end, device=q.device
+            )[:, None]
+        else:
+            mask = mask[:, :end]
+        out = torch.nn.functional.scaled_dot_product_attention(
+            q.to(dtype).transpose(1, 2),
+            k_cache[:, :end].transpose(1, 2),
+            v_cache[:, :end].transpose(1, 2),
+            attn_mask=mask,
+            scale=1.0,
+            enable_gqa=True,
+        )
+        return out.transpose(1, 2).to(q.dtype)
     out = torch.ops.llama.sdpa_with_kv_cache(
         q.to(dtype), k.to(dtype), v.to(dtype), k_cache, v_cache,
         start_pos, seq_len, mask, 0.0, is_causal, 1.0,
