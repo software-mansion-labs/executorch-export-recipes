@@ -4,7 +4,7 @@
   "family": "echo",
   "capabilities": ["text-to-speech"],
   "backend": "mlx",
-  "license": "unknown",
+  "license": "cc-by-nc-4.0",
   "variants": [
     {
       "file": "reverb_mlx_fp16.pte",
