@@ -120,28 +120,80 @@ class Gemma4QuantizedKVCache(QuantizedKVCache):
         self.kv_cache_pos.copy_(torch.arange(0, self.max_context_length))
 
 
-def replace_kv_cache_with_quantized_kv_cache(module: nn.Module) -> nn.Module:
-    """Walk the module tree and replace every Gemma4 `KVCache` with the
-    quantized variant. Must be called AFTER `model.setup_caches(...)`.
-    """
+
+class Gemma4WindowedQuantizedKVCache(Gemma4QuantizedKVCache):
+    """Retain absolute positions and dequantize only the span used by SDPA."""
+
+    is_windowed = True
+
+    def __init__(self, *, window_size, max_prefill_len, **kwargs):
+        super().__init__(**kwargs)
+        self.window_size = window_size
+        self.read_len = min(self.max_context_length, window_size + max_prefill_len)
+
+    def _positions(self, input_pos):
+        # Present the latest span in the same slot order as the original ring.
+        # This preserves SDPA's reduction order while backing the slots with
+        # absolute positions, so they can be rebuilt after a rewind.
+        end = input_pos[-1]
+        slots = torch.arange(self.read_len, device=input_pos.device)
+        return end - (end - slots).remainder(self.read_len)
+
+    def _update_and_return_float_values(self, input_pos, k_val, v_val, indices=None):
+        self._quantize_and_update(input_pos, k_val, v_val, indices)
+        positions = self._positions(input_pos).clamp_min(0)
+        write_positions = input_pos.remainder(self.read_len)
+
+        def read(cache, scales, zero_points, new_values):
+            decoded = torch.ops.quantized_decomposed.dequantize_per_token(
+                cache.index_select(1, positions),
+                scales.index_select(1, positions).to(torch.float64),
+                zero_points.index_select(1, positions).to(torch.int64),
+                torch.iinfo(self.quantized_cache_dtype).min,
+                torch.iinfo(self.quantized_cache_dtype).max,
+                self.quantized_cache_dtype,
+                self.cache_fp_type,
+            )
+            # Preserve the parent's unquantized overlay for the current chunk.
+            return decoded.index_copy_(1, write_positions, new_values)
+
+        return (
+            read(self.k_cache, self.k_cache_scales, self.k_cache_zero_points, k_val),
+            read(self.v_cache, self.v_cache_scales, self.v_cache_zero_points, v_val),
+        )
+
+    def make_attention_mask(self, input_pos):
+        positions = self._positions(input_pos)
+        delta = input_pos.unsqueeze(1) - positions
+        return (positions < 0) | (delta < 0) | (delta >= self.window_size)
+
+def replace_kv_cache_with_quantized_kv_cache(
+    module: nn.Module, *, max_sliding_prefill_len: int | None = None,
+) -> nn.Module:
+    """Replace Gemma4 caches after setup_caches, optionally bounding sliding reads."""
     from ..text import Gemma4Attention  # local: avoid cycle
     Gemma4KVCache = _get_gemma_kv_cache_class()
     for name, child in module.named_children():
         if isinstance(child, Gemma4KVCache):
-            # Float Gemma cache storage follows `Gemma4Attention.use_bshd_kv`:
-            #   BHSD: [B, H, S, D]    BSHD: [B, S, H, D].
             if Gemma4Attention.use_bshd_kv:
                 B, S, H, D = child.k_cache.shape
             else:
                 B, H, S, D = child.k_cache.shape
-            dtype = child.k_cache.dtype
-            setattr(
-                module, name,
-                Gemma4QuantizedKVCache(
-                    batch_size=B, max_seq_len=S,
-                    num_kv_heads=H, head_dim=D, dtype=dtype,
-                ),
+            geometry = dict(
+                batch_size=B, max_seq_len=S, num_kv_heads=H, head_dim=D,
+                dtype=child.k_cache.dtype,
             )
+            if max_sliding_prefill_len is not None and not module.is_global:
+                cache = Gemma4WindowedQuantizedKVCache(
+                    window_size=module.config.sliding_window,
+                    max_prefill_len=max_sliding_prefill_len,
+                    **geometry,
+                )
+            else:
+                cache = Gemma4QuantizedKVCache(**geometry)
+            setattr(module, name, cache)
         else:
-            replace_kv_cache_with_quantized_kv_cache(child)
+            replace_kv_cache_with_quantized_kv_cache(
+                child, max_sliding_prefill_len=max_sliding_prefill_len,
+            )
     return module

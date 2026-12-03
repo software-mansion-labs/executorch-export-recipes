@@ -2,10 +2,9 @@
 
 Exports forward(tokens[1, S], input_pos[1]) -> float32 logits[1, vocab].
 Runner constants and prefill/context bounds come from vulkan/e2b/config.json.
-Uses the Software Mansion ExecuTorch 1.4.1 fork,
-@ms/separate-backends-1.4.1; Vulkan requires its patched kernels.
-The current runner adapters and artifact require fresh device validation;
-historical upstream validation does not validate this export.
+Uses the Software Mansion ExecuTorch 1.6 fork,
+@ms/separate-backends-1.6.0, which supports the decoder's additive Vulkan
+attention mask. Run in an ExecuTorch 1.6 export environment.
 """
 import importlib
 import importlib.util
@@ -63,8 +62,7 @@ INT8_KV_CACHE = False
 RING_KV_CACHE = False
 VULKAN_SDPA_TRANSFORM = True
 VULKAN_ROPE_TRANSFORM = True
-# Slicing hidden states before lm_head produces [1, 1, vocab] which fits in
-# texture and avoids broken select_copy.int shader on large vocab buffers in Vulkan.
+# Slice the hidden states before lm_head to project only the final token.
 RETURN_LAST_ONLY = True
 
 
@@ -171,11 +169,12 @@ def export(config: dict, out_dir: str) -> str:
     checkpoint = harness.resolve_checkpoint()
     out_path = Path(out_dir) / variant["file"]
     logger.info("Gemma4 E2B text / vulkan / int4 from %s", checkpoint)
-    return str(
-        pipeline.export(
-            recipe,
-            checkpoint=Path(checkpoint),
-            out_path=out_path,
-            schema_json=schema_json,
+    with adapters.dedicated_vulkan_logits_buffer(variant["constants"]["get_vocab_size"]):
+        return str(
+            pipeline.export(
+                recipe,
+                checkpoint=Path(checkpoint),
+                out_path=out_path,
+                schema_json=schema_json,
+            )
         )
-    )

@@ -87,3 +87,19 @@ passed CLI dry-run. Python parsing and `git diff --check` passed.
 No revised `.pte` was produced. Full eager/artifact parity, task quality,
 delegation, device memory, and latency remain unverified. In particular, measure
 the memory increase from the absolute-position MLX sliding caches before shipping.
+
+## XNNPACK sliding attention rewinds
+
+The XNNPACK text recipe retains int8 K/V at absolute positions for the
+configured 4,096-token context. Its sliding attention mask still applies the
+512-token receptive field. A runner can rewind to any position in a valid
+cached prefix, including after advancing past the former 1,024-token ring.
+Retaining the full prefix adds about 18 MiB of int8 K/V storage across the
+12 sliding donors, plus their quantization parameters. The XNNPACK decoder
+only dequantizes the span around the current chunk, at most 1,024 positions
+for the configured 512-token prefill. It presents those positions in the
+original ring's slot order to preserve the attention reduction order. MLX and Vulkan text recipes already
+address their cache by absolute position.
+
+`tools/verify_gemma_cache_rewind.py --export` covers long rewinds, position-zero
+restarts and subsequent appends on small eager and XNNPACK programs.

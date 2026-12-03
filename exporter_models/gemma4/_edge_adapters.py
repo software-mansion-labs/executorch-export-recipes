@@ -8,6 +8,7 @@ the XNNPACK and Vulkan text exporters.
 import importlib
 import importlib.util
 import inspect
+from contextlib import contextmanager
 from pathlib import Path
 
 import torch
@@ -219,3 +220,36 @@ def vulkan_post_fusion_dtype_promotion():
             return PassResult(gm, True)
 
     preprocess.FusePatternsPass = FuseAndPromote
+
+
+@contextmanager
+def dedicated_vulkan_logits_buffer(vocab_size):
+    """Keep the text decoder's returned logits out of Vulkan's shared arena."""
+    import executorch.backends.vulkan.vulkan_preprocess as preprocess
+    from executorch.backends.vulkan.serialization.vulkan_graph_schema import (
+        VkDataType,
+        VkTensor,
+    )
+
+    builder = preprocess.VkGraphBuilder
+
+    class DedicatedLogitsBuilder(builder):
+        def build_graph(self):
+            graph = super().build_graph()
+            for output_id in graph.output_ids:
+                tensor = graph.values[output_id].value
+                if (
+                    isinstance(tensor, VkTensor)
+                    and tensor.datatype == VkDataType.FLOAT32
+                    and tensor.dims == [1, vocab_size]
+                ):
+                    # The 1.6 Vulkan runtime returns corrupted logits when
+                    # this output shares a backing buffer with earlier nodes.
+                    tensor.mem_obj_id = -1
+            return graph
+
+    preprocess.VkGraphBuilder = DedicatedLogitsBuilder
+    try:
+        yield
+    finally:
+        preprocess.VkGraphBuilder = builder

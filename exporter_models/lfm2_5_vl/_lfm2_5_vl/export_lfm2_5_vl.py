@@ -50,6 +50,7 @@ from executorch.examples.models.llama.source_transformation.quantize import (
 from executorch.examples.models.llama.source_transformation.sdpa import (
     replace_sdpa_with_custom_op,
 )
+from ._rewind import position_short_convolutions
 from .model import (
     Lfm2p5VlModel,
     MAX_SEQ_LEN,
@@ -293,7 +294,8 @@ def export_all(
         max_context_len=max_context_len,
         params_path=params_path,
     )
-    lfm2 = lfm2_model.get_eager_model()
+    with position_short_convolutions(max_context_len):
+        lfm2 = lfm2_model.get_eager_model()
     if dtype != DType.fp32:
         lfm2 = lfm2.to(dtype.to_torch_dtype())
 

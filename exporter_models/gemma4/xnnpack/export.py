@@ -55,20 +55,19 @@ MAX_SEQ_LEN = 4096
 PREFILL_LEN = 512
 
 # --- attention / cache flags ------------------------------------------------
-# Levers B+C (shared ring state) and E (skip redundant RoPE slice) are the
-# validated host-op reductions; A' is the RMSNorm rsqrt swap, which XNNPACK
-# needs because it refuses a non-integer power.
+# Preserve each absolute KV position so any prefix can be reused after a
+# rewind. The attention mask still enforces the model's sliding window.
 USE_BSHD_KV = True
 USE_DYNAMIC_KV_SLICE = True
 USE_BOOL_MASK = True
 USE_JIT_MASK = True
-USE_SHARED_RING_STATE = True
+USE_SHARED_RING_STATE = False
 SKIP_REDUNDANT_ROPE_SLICE = True
 USE_BROADCAST_GQA = True
 USE_CUSTOM_SDPA = True
 USE_RSQRT = True
 INT8_KV_CACHE = True
-RING_KV_CACHE = True
+RING_KV_CACHE = False
 # The RNE text runner reads [1, vocab] logits, so only the last position is kept.
 RETURN_LAST_ONLY = True
 
@@ -188,6 +187,7 @@ def export(config: dict, out_dir: str) -> str:
             use_rsqrt=USE_RSQRT,
             int8_kv_cache=INT8_KV_CACHE,
             ring_kv_cache=RING_KV_CACHE,
+            windowed_kv_cache=True,
             return_last_only=RETURN_LAST_ONLY,
         ),
         # LLM runner constants come from config.json, the single source of

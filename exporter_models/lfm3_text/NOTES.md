@@ -82,3 +82,12 @@ LFM3_SOURCE=<snapshot> PYTHONPATH=src python -m exporter.cli export lfm3_text \
   --size 1_7b --backend xnnpack --output-dir out/xnnpack
 python exporter_models/lfm3_text/validate.py --model out/xnnpack/lfm_3_1_7b_xnnpack_8da4w.pte --reference ref.pt
 ```
+
+## Short-convolution rewinds
+
+The text decoder stores its gated convolution inputs by absolute token
+position. Replaying a prefix reads the preceding six positions, with zero
+padding before position zero. XNNPACK writes through the portable LLM
+cache-update kernel. MLX uses its delegate's in-place cache update. Each
+convolution layer adds `max_context_len × hidden_size × sizeof(dtype)` bytes
+of history.

@@ -152,7 +152,7 @@ class AttnFlags:
       instance-level per attention:   use_broadcast_gqa, use_custom_sdpa
       class-level on RMSNorm:         use_rsqrt  (NOTE: text and audio RMSNorm
                                       are SEPARATE classes; pipeline sets both)
-      cache swaps:                    int8_kv_cache, ring_kv_cache
+      cache swaps:                    int8_kv_cache, ring_kv_cache, windowed_kv_cache
       source transforms:              vulkan_sdpa_transform, vulkan_rope_transform
     """
 
@@ -175,6 +175,7 @@ class AttnFlags:
     # --- KV cache swaps (XNNPACK only; the Vulkan SDPA transform rejects both) ---
     int8_kv_cache: bool = False
     ring_kv_cache: bool = False
+    windowed_kv_cache: bool = False
 
     # --- Vulkan source transforms ---
     vulkan_sdpa_transform: bool = False

@@ -392,3 +392,11 @@ would drop the copy-back this export's Vulkan fix relies on, saving 10 shader
 dispatches per token. It does not exist in the ET tree this is built against and
 would need runtime support as well; given the layer-norm result, dispatch count
 is unlikely to be worth the port.
+
+## Decoder cache rewinds
+
+Each backend records the gated decoder convolution input by absolute token
+position. Rewinding reuses the saved prefix, and starting at zero supplies
+zero left padding. Vulkan lowers the history reads and writes as portable
+operations so the mutable buffer remains available on the host. The exported
+method signatures, context limits, and attention KV-cache geometry are unchanged.

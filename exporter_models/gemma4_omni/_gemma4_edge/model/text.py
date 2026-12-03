@@ -506,11 +506,8 @@ class Gemma4Attention(nn.Module):
         # values, distinct buffers — correctness preserved at ~2× cache
         # memory cost.
         self.kv_cache = KVCache(batch_size, max_seq_len, self.num_kv_heads, self.head_dim, dtype)
-        if Gemma4Attention.use_jit_mask and self.is_global:
-            # Skip the static buffer — `_jit_causal_mask_rows` regenerates
-            # the [S, max_seq_len] rows per forward. Keep `self.mask = None`
-            # so attribute access stays valid; the forward branches check
-            # `use_jit_mask and self.is_global` before touching it.
+        if Gemma4Attention.use_jit_mask:
+            # Generate only the mask rows for this chunk during forward.
             self.mask = None
             return
         if Gemma4Attention.use_bool_mask:
@@ -544,14 +541,15 @@ class Gemma4Attention(nn.Module):
 
     def _jit_causal_mask_rows(self, input_pos: torch.Tensor) -> torch.Tensor:
         """Rebuild the `[S, max_seq_len]` slice that `self.mask[input_pos]`
-        would produce for a global (full-attention) layer, without storing
-        the static buffer. `input_pos` is shape `(S,)`. Returns a bool tensor
+        would produce, without storing the static buffer. `input_pos` is shape `(S,)`. Returns a bool tensor
         when `use_bool_mask` is set, otherwise an additive fp tensor with
         `-inf` at masked positions."""
         max_len = self._max_seq_len
         col = torch.arange(max_len, device=input_pos.device)
         row = input_pos.unsqueeze(-1)
         bool_mask = col.unsqueeze(0) > row
+        if not self.is_global:
+            bool_mask = bool_mask | (row - col >= self.config.sliding_window)
         if Gemma4Attention.use_bool_mask:
             return bool_mask
         return torch.where(
@@ -630,6 +628,7 @@ class Gemma4Attention(nn.Module):
             # Build the 2D additive mask [S, L] that custom_sdpa expects.
             src_cache = self.kv_source.kv_cache if self.is_kv_shared_layer else self.kv_cache
             is_ring = getattr(src_cache, "is_ring_buffer", False)
+            is_windowed = getattr(src_cache, "is_windowed", False)
             if is_ring:
                 # Shared-state path: hand the precomputed mask straight through
                 # (cache.make_attention_mask just returns it). When ring_mask
@@ -637,7 +636,9 @@ class Gemma4Attention(nn.Module):
                 mask_2d = src_cache.make_attention_mask(
                     input_pos, precomputed_mask=ring_mask,
                 )
-            elif Gemma4Attention.use_jit_mask and self.is_global:
+            elif is_windowed:
+                mask_2d = src_cache.make_attention_mask(input_pos)
+            elif Gemma4Attention.use_jit_mask:
                 mask_2d = self._jit_causal_mask_rows(input_pos)
             else:
                 mask_2d = self.mask[input_pos]
@@ -675,7 +676,7 @@ class Gemma4Attention(nn.Module):
                 k_bshd = kv[0]
                 v_bshd = kv[1]
                 mask_2d = mask_2d[:, :effective_len]
-            if Gemma4Attention.use_bool_mask and not is_ring:
+            if is_windowed or (Gemma4Attention.use_bool_mask and not is_ring):
                 # custom_sdpa wants an additive fp mask; materialize after
                 # slicing so the conversion only runs on the live window.
                 mask_2d = torch.zeros_like(
@@ -734,6 +735,7 @@ class Gemma4Attention(nn.Module):
         # the SDPA branch: only for global, non-ring, cached layers.
         src_cache = self.kv_source.kv_cache if self.is_kv_shared_layer else self.kv_cache
         is_ring = getattr(src_cache, "is_ring_buffer", False)
+        is_windowed = getattr(src_cache, "is_windowed", False)
         slice_kv = (
             self._use_cache
             and Gemma4Attention.use_dynamic_kv_slice
@@ -767,13 +769,15 @@ class Gemma4Attention(nn.Module):
                 ring_mask = src_cache.make_attention_mask(input_pos)
                 attn_weights = attn_weights + ring_mask.unsqueeze(0).unsqueeze(0)
             else:
-                if Gemma4Attention.use_jit_mask and self.is_global:
+                if is_windowed:
+                    mask_row = src_cache.make_attention_mask(input_pos)
+                elif Gemma4Attention.use_jit_mask:
                     mask_row = self._jit_causal_mask_rows(input_pos)
                 else:
                     mask_row = self.mask[input_pos]
                 if slice_kv:
                     mask_row = mask_row[:, :effective_len]
-                if Gemma4Attention.use_bool_mask:
+                if is_windowed or Gemma4Attention.use_bool_mask:
                     attn_weights = attn_weights.masked_fill(
                         mask_row.unsqueeze(0).unsqueeze(0), float("-inf"),
                     )
