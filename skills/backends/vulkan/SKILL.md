@@ -216,11 +216,9 @@ iPhone loses 0.3%. All of it was runtime precision:
   that never run at once one pool of working memory: int4 Echo 1.72 -> 0.61
   GB. Runtimes without the patch ignore the option. Only for graphs that keep
   no state in working memory between executions.
-- The int4 linear fusion packs a weight in place at its first use, so a second
-  linear on the same weight (a method that runs the network twice) stays
-  unfused, as dequantize + fp16 linear. Wrapping the `quantized_linear`
-  pattern's replacement so that later uses reuse the first packing works
-  (Echo's NOTES.md); the proper fix is in the fork's pattern.
+- The int4 linear fusion packs a weight in place at its first use; before
+  pytorch/executorch#25928 a second linear on the same weight (a method that
+  runs the network twice) failed to lower. The 1.6 fork carries the fix.
 - flatcc's CMake writes its libraries into the source tree
   (`third-party/flatcc/lib/`), so builds for different targets overwrite
   each other's there.

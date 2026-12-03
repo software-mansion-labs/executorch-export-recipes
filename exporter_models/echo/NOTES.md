@@ -181,8 +181,8 @@ published files were reproduced byte for byte in the fork's venv (branch
 MLX and Vulkan need the software-mansion-labs fork
 (`@ms/separate-backends-1.4.1`) and run from its source build
 (`skills/backends/vulkan`); `echo_vulkan_fp16.pte` was exported at 0a087190.
-`reverb_vulkan_int4.pte` targets the ExecuTorch 1.6 runtime and was exported at
-4bfddc869 (`@ms/separate-backends-1.6.0`, torch 2.15.0).
+`reverb_vulkan_int4.pte` and the `reverb_mlx_*.pte` files target the ExecuTorch 1.6 runtime and
+were exported at 4bfddc869 (`@ms/separate-backends-1.6.0`, torch 2.15.0).
 Its runtime needs `llama.custom_sdpa` with an `attn_mask` (fork 9c1e9b63c):
 react-native-executorch's native libs v0.11.1 (built from 0a087190) run it,
 v0.11.0 aborts in `sdpa_impl` ("attention without an attn_mask must be
@@ -334,8 +334,8 @@ every word (faster-whisper large-v3, 0/68 word errors). 3.42 GB of GPU memory
 with the three methods loaded (three copies of the weights, activations planned
 for the bounds); 3.3-4.5 s to load.
 
-Vulkan int4 (the w4a16 checkpoint, 233 MB; exported by a scratch script, not a
-variant here yet, as `VulkanEcho` takes fp32 checkpoints only), against its own
+Vulkan int4 (the w4a16 checkpoint, 233 MB; measured on its ExecuTorch 1.4.1 export,
+now the `reverb_vulkan_int4.pte` variant), against its own
 checkpoint on 4 teacher-forcing cases (P 163-274, T 125 / 250), same phone:
 v0.11.1 1204 / 2014 / 1497 / 2169 ms, 96.1% argmax agreement, 1.89 GB of GPU
 memory; patched runtime 1014 / 1629 / 1156 / 1785 ms, 99.6% (MLX int4 99.7%),

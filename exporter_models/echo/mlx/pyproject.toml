@@ -5,7 +5,7 @@
 #
 # NOTE (MLX EXPORTER SOURCE PIN):
 # executorch comes from software-mansion-labs/executorch, branch
-# @ms/separate-backends-1.4.1, matching the MLX runtime these .pte files
+# @ms/separate-backends-1.6.0, matching the MLX runtime these .pte files
 # target. No uv.lock: the git source cannot be resolved without the full
 # source build.
 [project]
@@ -14,7 +14,7 @@ version = "0"
 requires-python = "==3.10.*"
 dependencies = [
     "exporter",
-    "torch==2.14.0",
+    "torch==2.15.0",
     "executorch",
     "torchao==0.18.0",
     "transformers==5.14.1",
@@ -26,4 +26,4 @@ environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [tool.uv.sources]
 exporter = { path = "../../..", editable = true }
-executorch = { git = "https://github.com/software-mansion-labs/executorch", branch = "@ms/separate-backends-1.4.1" }
+executorch = { git = "https://github.com/software-mansion-labs/executorch", branch = "@ms/separate-backends-1.6.0" }
