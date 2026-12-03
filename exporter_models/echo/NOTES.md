@@ -25,6 +25,7 @@ reference is `run/voice_cloning.ipynb` in the source repo, ported in
 | xnnpack | `codec_decoder_xnnpack_fp16.pte` | codec decoder, fp16 up to the fp32 tail, T 4-512 (`xnnpack/decoder.py`) |
 | xnnpack | `codec_encoder_xnnpack_int8.pte` | codec encoder, int8 QAT linears in HuBERT, T 25-500 frames (`xnnpack/encoder.py`) |
 | vulkan | `echo_vulkan_fp16.pte` | backbone, fp16, v3 contract (prefill / step / polish) |
+| vulkan | `reverb_vulkan_int4.pte` | backbone, int4 codes (groups of 32) in Vulkan's `linear_q4gsw`, fp16 compute, v3 contract |
 | mlx | `reverb_mlx_fp16.pte` | backbone, fp16, v3 contract (prefill / step / polish) |
 | mlx | `reverb_mlx_int8.pte` | backbone, w8a16 codes (int8 per channel), fp16 compute, v3 contract |
 | mlx | `reverb_mlx_int4.pte` | backbone, w4a16 codes (int4, group 32), fp16 compute, v3 contract |
@@ -180,6 +181,8 @@ published files were reproduced byte for byte in the fork's venv (branch
 MLX and Vulkan need the software-mansion-labs fork
 (`@ms/separate-backends-1.4.1`) and run from its source build
 (`skills/backends/vulkan`); `echo_vulkan_fp16.pte` was exported at 0a087190.
+`reverb_vulkan_int4.pte` targets the ExecuTorch 1.6 runtime and was exported at
+4bfddc869 (`@ms/separate-backends-1.6.0`, torch 2.15.0).
 Its runtime needs `llama.custom_sdpa` with an `attn_mask` (fork 9c1e9b63c):
 react-native-executorch's native libs v0.11.1 (built from 0a087190) run it,
 v0.11.0 aborts in `sdpa_impl` ("attention without an attn_mask must be

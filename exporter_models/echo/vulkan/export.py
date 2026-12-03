@@ -1,8 +1,9 @@
 """Echo -> ExecuTorch Vulkan (multi_pte, Android GPU).
 
-  echo_vulkan_fp16.pte   backbone: prefill / step / polish (_echo/v3.py, the MLX program's contract), fp16 compute
+  echo_vulkan_fp16.pte     backbone: prefill / step / polish (_echo/v3.py, the MLX program's contract), fp16 compute
+  reverb_vulkan_int4.pte   the same from the int4 checkpoint: its codes (groups of 32) in Vulkan's int4 linear
 
-From the fp32 checkpoint. No codec here: Vulkan cannot take the decoder in one blob and runs it ~8x slower than
+No codec here: Vulkan cannot take the decoder in one blob and runs it ~8x slower than
 XNNPACK, so Android pairs the backbone with the XNNPACK codec files. Each method is one Vulkan delegate; the runtime
 needs llama.custom_sdpa with an attn_mask (react-native-executorch's native libs v0.11.1 or later). Needs executorch
 from the software-mansion-labs fork (see pyproject.toml here and NOTES.md).
@@ -32,8 +33,9 @@ def _vendored():
 def _program(variant: dict) -> bytes:
     hub, v3 = _vendored()
     name = variant["file"]
-    if name.startswith("echo_"):
-        echo = v3.VulkanEcho(hub.checkpoint("fp32"))
+    checkpoint = {"echo_vulkan_fp16.pte": "fp32", "reverb_vulkan_int4.pte": "int4"}.get(name)
+    if checkpoint is not None:
+        echo = v3.VulkanEcho(hub.checkpoint(checkpoint))
         return v3.lower_vulkan(v3.export_vulkan(echo), v3.schema(echo))
     raise ValueError(f"unknown Echo program for variant file '{name}'")
 

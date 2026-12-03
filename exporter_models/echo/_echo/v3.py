@@ -356,23 +356,39 @@ def lower(methods: dict, model_schema: str) -> bytes:
 # layout llama.custom_sdpa reads: the caller passes it back whole and never looks inside.
 
 
+class VulkanLinear(torch.nn.Module):
+    """A float projection as [out, in], which the Vulkan linear prepacks."""
+
+    def __init__(self, weight: torch.Tensor) -> None:
+        super().__init__()
+        self.weight = frozen(weight.to(DTYPE))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return F.linear(x, self.weight)
+
+
 class VulkanLayer(torch.nn.Module):
     """A layer on Vulkan's own ops: weights as [out, in] (its linear prepacks them), et_vk RoPE, and llama.custom_sdpa,
     which takes non-causal attention only as an additive [n, keys] mask."""
 
-    def __init__(self, prefix: str, projections: dict, weights: dict, config: dict) -> None:
+    def __init__(self, prefix: str, projections: dict, weights: dict, config: dict, bits: Optional[int] = None) -> None:
         super().__init__()
         self.heads, self.kv_heads, self.head_dim = config["heads"], config["kv_heads"], config["head_dim"]
         self.eps = config["eps"]
 
-        def weight(*names: str) -> torch.nn.Parameter:
-            return frozen(torch.cat([projections[f"{prefix}{name}.weight"][0] for name in names]).to(DTYPE))
+        def linear(*names: str) -> torch.nn.Module:
+            parts = [projections[f"{prefix}{name}.weight"] for name in names]
+            if bits is None:
+                return VulkanLinear(torch.cat([part[0] for part in parts]))
+            # The checkpoint's int codes through torchao::dequantize_affine, which Vulkan fuses into its quantized
+            # linear (int4 group-wise: et_vk.linear_q4gsw).
+            return make_linear(parts, bits)
 
-        self.qkv = weight("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj")
-        self.o = weight("self_attn.o_proj")
-        self.gate = weight("mlp.gate_proj")
-        self.up = weight("mlp.up_proj")
-        self.down = weight("mlp.down_proj")
+        self.qkv = linear("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj")
+        self.o = linear("self_attn.o_proj")
+        self.gate = linear("mlp.gate_proj")
+        self.up = linear("mlp.up_proj")
+        self.down = linear("mlp.down_proj")
         self.input_norm = frozen(weights[prefix + "input_layernorm.weight"].to(DTYPE))
         self.post_norm = frozen(weights[prefix + "post_attention_layernorm.weight"].to(DTYPE))
         self.q_norm = frozen(weights[prefix + "self_attn.q_norm.weight"].to(DTYPE))
@@ -390,28 +406,29 @@ class VulkanLayer(torch.nn.Module):
         """[n, hidden] -> [n, hidden], and the n positions' keys and values, [1, n, kv heads, head dim] each."""
         n, d = x.shape[0], self.head_dim
         h = F.rms_norm(x, (x.shape[1],), self.input_norm, self.eps)
-        q, k, v = F.linear(h, self.qkv).split([self.heads * d, self.kv_heads * d, self.kv_heads * d], dim=-1)
+        q, k, v = self.qkv(h).split([self.heads * d, self.kv_heads * d, self.kv_heads * d], dim=-1)
         q = F.rms_norm(q.reshape(1, n, self.heads, d), (d,), self.q_norm, self.eps)
         k = F.rms_norm(k.reshape(1, n, self.kv_heads, d), (d,), self.k_norm, self.eps)
         v = v.reshape(1, n, self.kv_heads, d)
         q, k = torch.ops.et_vk.apply_rotary_emb_hf(q, k, cos, sin, position)
         keys, values = (k, v) if past is None else (torch.cat([past[0], k], dim=1), torch.cat([past[1], v], dim=1))
         a = torch.ops.llama.custom_sdpa(q, keys, values, 0, mask, 0.0, False, None)
-        x = x + F.linear(a.reshape(n, self.heads * d), self.o)
+        x = x + self.o(a.reshape(n, self.heads * d))
         h = F.rms_norm(x, (x.shape[1],), self.post_norm, self.eps)
         # SiLU spelled out: the Vulkan delegate has sigmoid but no silu.
-        g = F.linear(h, self.gate)
-        return x + F.linear(g * torch.sigmoid(g) * F.linear(h, self.up), self.down), k, v
+        g = self.gate(h)
+        return x + self.down(g * torch.sigmoid(g) * self.up(h)), k, v
 
 
 class VulkanEcho(torch.nn.Module):
-    """The fp32 checkpoint's weights for Vulkan: the decoder in fp16, the audio heads in fp32."""
+    """A checkpoint's weights for Vulkan: the decoder in fp16 (or the int4 checkpoint's codes), the audio heads in fp32."""
 
     def __init__(self, checkpoint: str) -> None:
         super().__init__()
         config = json.loads(Path(checkpoint, "config.json").read_text())
-        if config.get("quantization"):
-            raise NotImplementedError("the Vulkan export takes the fp32 checkpoint")
+        quantization = config.get("quantization")
+        if quantization and (quantization["bits"] != 4 or quantization.get("activations") or quantization.get("rotation")):
+            raise NotImplementedError("the Vulkan export takes the fp32 or the weight-only int4 checkpoint")
         llm = config["llm_config"]
         geometry = {
             "heads": llm["num_attention_heads"],
@@ -423,10 +440,14 @@ class VulkanEcho(torch.nn.Module):
         assert self.mask_id == self.codes - 1
 
         weights = load_file(Path(checkpoint, "model.safetensors"))
-        projections = load_projections(weights, None)
+        projections = load_projections(weights, quantization)
+        # Embedding tables stored in int8, one scale per row: dequantized, as the program keeps them in fp16.
+        for key in [key for key in weights if key.endswith("_scale")]:
+            weights[key[: -len("_scale")]] = weights[key[: -len("_scale")]].float() * weights.pop(key).float()
         weights = {key: value.float() if value.is_floating_point() else value for key, value in weights.items()}
+        bits = quantization["bits"] if quantization else None
         self.layers = torch.nn.ModuleList(
-            VulkanLayer(f"llm.layers.{i}.", projections, weights, geometry) for i in range(llm["num_hidden_layers"])
+            VulkanLayer(f"llm.layers.{i}.", projections, weights, geometry, bits) for i in range(llm["num_hidden_layers"])
         )
         self.eps = geometry["eps"]
         self.norm = frozen(weights["llm.norm.weight"].to(DTYPE))
