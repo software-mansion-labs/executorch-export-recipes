@@ -108,7 +108,9 @@ def export(config: dict, out_dir: str) -> str:
     # kernel construction computes an integer outer product k * n (up to 256 * 511 = 130816)
     # which overflows fp16 max (65504) -> inf -> cos(inf) = NaN, poisoning the whole encoder.
     hf_preprocessor = AutoProcessor.from_pretrained(f"openai/whisper-{size}")
-    preprocessor = ProcessorTorchModule(hf_preprocessor)
+    preprocessor = ProcessorTorchModule(
+        hf_preprocessor, normalize_peak=config["variant"]["precision"] == "fp16"
+    )
     preprocessor.eval()
 
     encoder_wrapper = EncoderWrapper(preprocessor, encoder)
