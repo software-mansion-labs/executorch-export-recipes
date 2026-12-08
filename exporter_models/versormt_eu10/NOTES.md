@@ -232,3 +232,5 @@ RNE end to end after the #1673 empty-output fix (2026-12-08, models from HF tag 
 en->de passage, output 120 chars in every run): iPhone 16 XNNPACK int8 47.4 / 47.0 / 47.0 ms, MLX int8 42.7 / 43.9 / 43.3 ms;
 Galaxy S26 Ultra XNNPACK int8 35.0 / 36.9 / 37.6 ms. Runs `versormt-k` and `versormt-ship` returned empty text (units 0)
 from that bug; their timings stand (decode call counts unchanged).
+
+RNE #1673 (merged 2026-12-08) has no platform pin: MLX int8 is the iOS default, XNNPACK int8 the Android one.
