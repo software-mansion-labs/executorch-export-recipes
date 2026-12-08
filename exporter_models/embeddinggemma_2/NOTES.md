@@ -89,3 +89,36 @@ as stages complete, so its timings include method reinitialization.
 
 For Core ML diagnostics, set `DEVICECTL_CHILD_EMBEDDINGGEMMA_COREML_COMPUTE_UNIT`
 when launching with `devicectl` to override the artifact's compute units.
+
+## Physical-device results
+
+The device binaries came from React Native ExecuTorch `main` at
+`5129316f3f80528abe58b6806e2a2b918962c1a8`, with the pinned `v0.11.5-libs`
+runtime (ExecuTorch 1.6.0). The Galaxy S20+ uses Exynos 990 and Android 13.
+The iPhone SE (3rd generation) runs iOS 27.2.1. Both phones were cabled.
+
+| Fixture | Prompt tokens | Galaxy S20+ median / p95 | iPhone SE median / p95 |
+| --- | ---: | ---: | ---: |
+| Text | 17 | 79.47 / 99.45 ms | 48.53 / 50.63 ms |
+| Code | 26 | 105.18 / 105.56 ms | 72.09 / 74.29 ms |
+| Image | 134 | 6.523 / 6.578 s | 5.170 / 6.279 s |
+| Audio | 104 | 2.770 / 2.829 s | 2.297 / 2.409 s |
+| Three-frame video | 368 | 21.363 / 23.447 s | 17.771 / 17.866 s |
+| Mixed | 613 | 31.594 / 31.931 s | 30.50 s first, 30.73 s second |
+
+All six workloads passed parity on both phones. The worst absolute error was
+`9.76e-5`. The Galaxy also passed the 2- and 1,024-token bounds. The iPhone
+passed the 1,024-token bound on this runtime. Measurements used four threads,
+one warmup and five timed calls after the first invocation. The iPhone audio
+case ran in a separate process. The iPhone mixed case used two calls with
+`--release-methods` and peaked at 1.28 GiB RSS. Its times include reloading the
+methods. Peak RSS for the Galaxy sweep was 2.82 GiB. Android thermal status rose
+from 1 to 3, and iOS moved from fair to serious during its main sweep.
+
+The benchmark PTE was 2,979,640,576 bytes, SHA-256
+`fbb466c4a87b13f16309c33e63d1117267d83ee476edb847191810d5855490c5`.
+The recipe with the embedded RNE schema produced a 2,979,641,600-byte PTE,
+SHA-256 `3f23b923ec30c0c57cf91450f6522d6a087c74df971b90e57ec99d718fd253dd`.
+That PTE passed all eight parity fixtures on both the macOS and Galaxy
+runtimes. Offline inspection found 507 XNNPACK partitions in the backbone,
+213 in vision and 461 in audio. Per-operator timings were unmeasured.
