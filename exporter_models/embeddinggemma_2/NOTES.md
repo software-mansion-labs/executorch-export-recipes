@@ -248,3 +248,78 @@ path exceeded it for four values in the photo embedding and one in video.
 The 70-token artifact SHA-256 is
 `5b32673439be0f30589db168cdb12fae9d5925986ad9509d4fee5d2db45bbb28`.
 The 140-token export remains the default.
+
+## Split XNNPACK export
+
+The split recipe packages each method of the 70-token build in a separate PTE.
+Applications can ship the backbone alone for text and code, add vision for
+images and video, and add audio for speech or other audio inputs. A mixed
+prompt uses each encoder it needs and passes the assembled soft tokens to the
+same backbone. In each encoder, keep the rows selected by `valid_tokens` and
+insert them in placeholder order, as in the single-file caller contract.
+
+| File | Method | Contract |
+| --- | --- | --- |
+| `embeddinggemma_2_backbone_fp32_xnnpack.pte` | `forward` | Token IDs, attention mask, and aligned 512-wide media tokens in, one normalized 768-dimensional embedding out. Text-only callers pass zeros for the media tensor. Carries the dynamic `get_model_schema`. |
+| `embeddinggemma_2_vision70_fp32_xnnpack.pte` | `encode_vision` | 630 patches and their coordinates in, 70 512-wide soft-token rows and a validity mask out. Call once per image or sampled video frame. |
+| `embeddinggemma_2_audio_fp32_xnnpack.pte` | `encode_audio` | Preprocessed audio padded to 1,120 frames and its mask in, 280 512-wide soft-token rows and a validity mask out. |
+
+```sh
+model=exporter_models/embeddinggemma_2
+out=exports/embeddinggemma_2/split70
+uv run --project "$model" exporter export embeddinggemma_2 --backend xnnpack \
+  --local-spec "$model/xnnpack/config.split.json" --output-dir "$out"
+uv run --project "$model" python "$model/validate.py" prepare \
+  "$out/fixtures" cat.jpg jfk.wav concert.mp4 --vision-soft-tokens 70
+uv run --project "$model" python "$model/validate.py" check "$out" "$out/fixtures"
+```
+
+Pass the component directory in place of the model file to `embedding_bench`.
+The benchmark opens the vision and audio files when a fixture needs their
+methods. `validate.py check` accepts `--compare-pte` pointing to the single-file
+70-token build for an exact end-to-end comparison on the same host runtime.
+It still reports strict FP32 parity against the matching eager references.
+
+| Component | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Backbone | 1,084,931,584 | `7a7e29f504d83a222fe82ab2b38a4099c78b8e108b4d973430aea439f9e39739` |
+| Vision at 70 tokens | 671,554,304 | `9c9fd55f29e65252413130cadd094b02a3c9a2c21cb8499c254f362005555c5c` |
+| Audio | 1,223,156,864 | `1e86e38fa5176edaf5dac7949a692975f214caed220c94dabb74d99c742c89a2` |
+
+All three total 2,979,642,752 bytes. On the Galaxy, the backbone passed text
+and code with both media files absent. The backbone and vision files produced
+the photo embedding with audio absent, with the same `0.999999503` cosine and
+strict tolerance miss as the single-file 70-token benchmark.
+
+On the host, each component's method names, shapes, and dtypes matched the
+split spec. The backbone's schema constant matched, and all eight final
+embeddings matched the single-file 70-token PTE exactly. The split build
+retained the strict eager tolerance misses for photo and video.
+
+| Galaxy S20+ fixture | First / median / p95 | Cosine vs 70-token eager |
+| --- | ---: | ---: |
+| Photo | 3.42 / 2.51 / 2.55 s | 0.999999503 |
+| Three-frame video | 7.74 / 8.04 / 8.09 s | 0.999999769 |
+
+The Galaxy sweep used the same four-thread setup, one warmup, and five timed
+calls after the first invocation. Thermal status rose from 0 to 1 and peak
+process RSS was 1,541 MiB. Both cases reproduced the single-file maximum
+absolute errors on this device.
+
+| Fixture | Galaxy S20+ first / second | iPhone SE (3rd gen) first / second |
+| --- | ---: | ---: |
+| Text | 581.63 / 66.04 ms | 1,137.46 / 377.79 ms |
+| Code | 85.95 / 89.66 ms | 463.12 / 281.49 ms |
+| Photo | See five-call sweep above | 4.03 / 2.12 s |
+| Audio | 3.35 / 2.54 s | 6.53 / 4.65 s |
+| Three-frame video | See five-call sweep above | 7.01 / 5.63 s |
+| Mixed | 14.03 / 13.64 s | 14.26 / 15.89 s |
+
+Both phones used the React Native ExecuTorch `main` runtime listed above.
+Text, code, audio, mixed, and both sequence bounds passed strict eager parity
+on both phones. Photo and video exceeded the strict threshold while retaining
+cosine above `0.999999` against the 70-token eager references. The iPhone ran
+over USB and released methods between stages, so its two samples per fixture
+include method loading. Its thermal state went from nominal to fair and peak
+process RSS was 1,316 MiB. The Galaxy's second process kept methods loaded and
+peaked at 2,736 MiB while running the mixed case and sequence bounds.

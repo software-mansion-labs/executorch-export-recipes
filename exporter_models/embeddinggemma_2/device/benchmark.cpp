@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <sys/resource.h>
@@ -71,6 +73,12 @@ struct Fixture {
   std::vector<Stage> stages;
 };
 
+struct Modules {
+  Module& backbone;
+  Module& vision;
+  Module& audio;
+};
+
 Fixture load_fixture(const std::string& path) {
   Fixture fixture{
       read<int64_t>(path + "/ids"), read<int32_t>(path + "/mask"),
@@ -108,16 +116,19 @@ Fixture load_fixture(const std::string& path) {
 
 // Execute every media encoder, assemble the prompt, then run the shared backbone.
 // Do this on every iteration so video latency includes each sampled frame.
-std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture, bool release_methods) {
+std::array<float, kEmbedding> run_case(const Modules& modules, Fixture& fixture, bool release_methods) {
   const int length = static_cast<int>(fixture.ids.size());
   std::vector<float> media(length * kHidden);
   std::vector<bool> filled(length);
   std::string last_method;
+  Module* last_module = nullptr;
   for (const auto& stage : fixture.stages) {
+    auto& module = stage.method == "encode_audio" ? modules.audio : modules.vision;
     if (release_methods && !last_method.empty() && last_method != stage.method) {
-      module.unload_method(last_method);
+      last_module->unload_method(last_method);
     }
     last_method = stage.method;
+    last_module = &module;
     auto output = execute(module, stage.method, {*stage.input, *stage.positions});
     const auto& tokens = output.at(0).toTensor();
     const auto& valid = output.at(1).toTensor();
@@ -143,13 +154,13 @@ std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture, bool re
       throw std::runtime_error("Missing soft token for a media placeholder");
     }
   }
-  if (release_methods && !last_method.empty()) {
-    module.unload_method(last_method);
+  if (release_methods && last_module != nullptr) {
+    last_module->unload_method(last_method);
   }
   auto ids = make_tensor_ptr({1, length}, fixture.ids.data(), ScalarType::Long);
   auto mask = make_tensor_ptr({1, length}, fixture.mask.data(), ScalarType::Int);
   auto token_embeddings = make_tensor_ptr({1, length, kHidden}, media.data());
-  auto output = execute(module, "forward", {*ids, *mask, *token_embeddings});
+  auto output = execute(modules.backbone, "forward", {*ids, *mask, *token_embeddings});
   const auto& embedding = output.at(0).toTensor();
   if (embedding.dim() != 2 || embedding.size(0) != 1 || embedding.size(1) != kEmbedding) {
     throw std::runtime_error("Unexpected embedding shape");
@@ -157,12 +168,12 @@ std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture, bool re
   std::array<float, kEmbedding> result;
   std::copy_n(embedding.const_data_ptr<float>(), kEmbedding, result.begin());
   if (release_methods) {
-    module.unload_method("forward");
+    modules.backbone.unload_method("forward");
   }
   return result;
 }
 
-bool benchmark(Module& module, const std::string& root, const std::string& name,
+bool benchmark(const Modules& modules, const std::string& root, const std::string& name,
                int warmups, int iterations, float tolerance, bool release_methods) {
   auto fixture = load_fixture(root + "/" + name);
   std::vector<double> timings;
@@ -172,7 +183,7 @@ bool benchmark(Module& module, const std::string& root, const std::string& name,
   bool passed = true;
   for (int i = 0; i < 1 + warmups + iterations; ++i) {
     const auto started = Clock::now();
-    const auto output = run_case(module, fixture, release_methods);
+    const auto output = run_case(modules, fixture, release_methods);
     const double ms = elapsed(started);
     if (i == 0) {
       first_ms = ms;
@@ -230,7 +241,19 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
     std::fflush(stdout);
 
     const auto started = Clock::now();
-    Module module(pte, Module::LoadMode::Mmap);
+    const std::filesystem::path path(pte);
+    const bool split = std::filesystem::is_directory(path);
+    auto backbone_path = split ? path / "embeddinggemma_2_backbone_fp32_xnnpack.pte" : path;
+    Module backbone(backbone_path.string(), Module::LoadMode::Mmap);
+    std::unique_ptr<Module> vision;
+    std::unique_ptr<Module> audio;
+    if (split) {
+      vision = std::make_unique<Module>(
+          (path / "embeddinggemma_2_vision70_fp32_xnnpack.pte").string(), Module::LoadMode::Mmap);
+      audio = std::make_unique<Module>(
+          (path / "embeddinggemma_2_audio_fp32_xnnpack.pte").string(), Module::LoadMode::Mmap);
+    }
+    const Modules modules{backbone, vision ? *vision : backbone, audio ? *audio : backbone};
     executorch::runtime::BackendOptions<1> coreml_options;
     executorch::runtime::LoadBackendOptionsMap backend_options;
     if (const char* compute_unit = std::getenv("EMBEDDINGGEMMA_COREML_COMPUTE_UNIT")) {
@@ -240,14 +263,14 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
       }
       std::printf("coreml_compute_unit=%s\n", compute_unit);
     }
-    if (module.load(backend_options) != Error::Ok) {
+    if (backbone.load(backend_options) != Error::Ok) {
       throw std::runtime_error("Failed to load program");
     }
     std::printf("program_load_ms=%.2f\n", elapsed(started));
     std::fflush(stdout);
     bool passed = true;
     for (const auto& name : cases) {
-      passed = benchmark(module, fixtures, name, warmups, iterations, tolerance, release_methods) && passed;
+      passed = benchmark(modules, fixtures, name, warmups, iterations, tolerance, release_methods) && passed;
     }
     return passed ? 0 : 1;
   } catch (const std::exception& error) {
@@ -261,7 +284,7 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
 
 int main(int argc, char** argv) {
   if (argc < 7) {
-    std::fprintf(stderr, "Usage: %s <backend.so> <model.pte> <fixtures> <warmups> <runs> <atol> [--release-methods] [cases...]\n", argv[0]);
+    std::fprintf(stderr, "Usage: %s <backend.so> <model.pte|component-dir> <fixtures> <warmups> <runs> <atol> [--release-methods] [cases...]\n", argv[0]);
     return 2;
   }
   void* backend = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);

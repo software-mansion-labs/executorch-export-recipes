@@ -177,42 +177,82 @@ def export_vision70(output_dir):
     export_variant(spec, variant, export_script=str(script), output_dir=str(output_dir))
 
 
-def check(pte, root, vision_soft_tokens=140):
+def load_programs(path, variant):
     from executorch.runtime import Runtime
 
-    program = Runtime.get().load_program(str(pte))
-    tensor_methods = {"forward", "encode_vision", "encode_audio"}
-    expected_methods = tensor_methods | {"get_model_schema"}
-    if program.method_names != expected_methods:
-        raise AssertionError(f"Unexpected PTE methods: {program.method_names}")
-    (schema,) = program.load_method("get_model_schema").execute(())
-    assert json.loads(schema) == json.loads(Path(__file__).with_name("schema.json").read_text())
-    _, variant = vision_variant(vision_soft_tokens)
-    check_metadata(program, variant.methods)
-    vision_inputs = variant.methods["encode_vision"].inputs
+    groups = [(path, variant.methods)]
+    if path.is_dir():
+        groups = [
+            (path / filename, {name: variant.methods[name]})
+            for name, filename in variant.components.items()
+        ]
+    programs = {}
+    for component, specs in groups:
+        program = Runtime.get().load_program(str(component))
+        expected = set(specs)
+        if "forward" in specs:
+            expected.add("get_model_schema")
+        if program.method_names != expected:
+            raise AssertionError(f"{component}: unexpected PTE methods {program.method_names}")
+        if "forward" in specs:
+            (schema,) = program.load_method("get_model_schema").execute(())
+            assert json.loads(schema) == json.loads(Path(__file__).with_name("schema.json").read_text())
+        check_metadata(program, specs)
+        programs.update({name: program for name in specs})
+    return programs
+
+
+def run_fixture(path, programs, specs):
+    ids = read(path / "ids", "<i8", (1, -1))
+    mask = read(path / "mask", "<i4", ids.shape)
+    aligned = torch.zeros((*ids.shape, 512))
+    encoded = {kind: [] for kind in MEDIA_IDS}
+    for i, kind in enumerate((path / "stages.txt").read_text().splitlines()):
+        name = "encode_audio" if kind == "audio" else "encode_vision"
+        position_dtype = "<i4" if kind == "audio" else "<i8"
+        data, positions = specs[name].inputs
+        inputs = (
+            read(path / f"{i}.0", "<f4", data.shape),
+            read(path / f"{i}.1", position_dtype, positions.shape),
+        )
+        outputs = programs[name].load_method(name).execute(inputs)
+        encoded[kind].append(tuple(t.clone() for t in outputs))
+    for kind, outputs in encoded.items():
+        if outputs:
+            fill_media(aligned, ids, kind, outputs)
+    (actual,) = programs["forward"].load_method("forward").execute((ids, mask, aligned))
+    return actual
+
+
+def check(pte, root, vision_soft_tokens=None, compare_pte=None):
+    from exporter.spec import load_spec_file
+
+    if pte.is_dir():
+        variant = load_spec_file(Path(__file__).parent / "xnnpack" / "config.split.json").default_variant()
+        if vision_soft_tokens not in (None, 70):
+            raise ValueError("Split vision components use the 70-token budget")
+    else:
+        _, variant = vision_variant(vision_soft_tokens or 140)
+    programs = load_programs(pte, variant)
+    baseline = load_programs(compare_pte, variant) if compare_pte else None
     print("PTE method schema, shapes and dtypes match", flush=True)
-    methods = {name: program.load_method(name) for name in sorted(tensor_methods)}
+    failed = []
     for path in sorted(root.iterdir()):
-        ids = read(path / "ids", "<i8", (1, -1))
-        mask = read(path / "mask", "<i4", ids.shape)
-        aligned = torch.zeros((*ids.shape, 512))
-        encoded = {kind: [] for kind in MEDIA_IDS}
-        for i, kind in enumerate((path / "stages.txt").read_text().splitlines()):
-            if kind == "audio":
-                inputs = (read(path / f"{i}.0", "<f4", (1, 1120, 128)), read(path / f"{i}.1", "<i4", (1, 1120)))
-                outputs = methods["encode_audio"].execute(inputs)
-            else:
-                inputs = (
-                    read(path / f"{i}.0", "<f4", vision_inputs[0].shape),
-                    read(path / f"{i}.1", "<i8", vision_inputs[1].shape),
-                )
-                outputs = methods["encode_vision"].execute(inputs)
-            encoded[kind].append(tuple(t.clone() for t in outputs))
-        for kind, outputs in encoded.items():
-            if outputs:
-                fill_media(aligned, ids, kind, outputs)
-        (actual,) = methods["forward"].execute((ids, mask, aligned))
-        assert_close(f"{path.name} PTE vs eager", actual, read(path / "reference", "<f4", (1, 768)))
+        actual = run_fixture(path, programs, variant.methods)
+        if baseline is not None:
+            original = run_fixture(path, baseline, variant.methods)
+            torch.testing.assert_close(actual, original, rtol=0, atol=0)
+            print(f"{path.name} matches the comparison PTE exactly", flush=True)
+        reference = read(path / "reference", "<f4", (1, 768))
+        cosine = F.cosine_similarity(actual.double(), reference.double()).item()
+        print(f"{path.name} cosine vs eager: {cosine:.9f}", flush=True)
+        try:
+            assert_close(f"{path.name} PTE vs eager", actual, reference)
+        except AssertionError as error:
+            print(error, flush=True)
+            failed.append(path.name)
+    if failed:
+        raise AssertionError(f"Strict eager parity failed for {', '.join(failed)}")
 
 
 if __name__ == "__main__":
@@ -226,14 +266,15 @@ if __name__ == "__main__":
     verify = commands.add_parser("check")
     verify.add_argument("pte", type=Path)
     verify.add_argument("fixtures", type=Path)
-    for command in (build, verify):
-        command.add_argument("--vision-soft-tokens", type=int, choices=(70, 140), default=140)
+    build.add_argument("--vision-soft-tokens", type=int, choices=(70, 140), default=140)
+    verify.add_argument("--vision-soft-tokens", type=int, choices=(70, 140))
+    verify.add_argument("--compare-pte", type=Path)
     experiment = commands.add_parser("export-vision70")
     experiment.add_argument("output_dir", type=Path)
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.fixtures, args.image, args.audio, args.video, args.vision_soft_tokens)
     elif args.command == "check":
-        check(args.pte, args.fixtures, args.vision_soft_tokens)
+        check(args.pte, args.fixtures, args.vision_soft_tokens, args.compare_pte)
     else:
         export_vision70(args.output_dir)

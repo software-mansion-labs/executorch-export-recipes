@@ -15,14 +15,25 @@ def export(config: dict, out_dir: str) -> None:
     spec.loader.exec_module(model)
     variant = config["variant"]
 
-    programs = dict(model.capture(variant))
-    print("Lowering XNNPACK", flush=True)
-    edge = to_edge_transform_and_lower(
-        programs, partitioner=[XnnpackPartitioner()],
-        constant_methods={"get_model_schema": load_and_validate_schema(model_dir / "schema.json")},
-    )
-    for name in programs:
-        graph = edge.exported_program(name).graph
-        delegate_calls = sum(str(node.target) == "executorch_call_delegate" for node in graph.nodes)
-        print(f"{name}: {delegate_calls} XNNPACK delegate calls", flush=True)
-    model.write_program(edge.to_executorch(), Path(out_dir) / variant["file"])
+    schema = load_and_validate_schema(model_dir / "schema.json")
+
+    def lower_and_write(programs, filename):
+        print("Lowering XNNPACK", flush=True)
+        edge = to_edge_transform_and_lower(
+            programs, partitioner=[XnnpackPartitioner()],
+            constant_methods={"get_model_schema": schema} if "forward" in programs else None,
+        )
+        for name in programs:
+            graph = edge.exported_program(name).graph
+            delegate_calls = sum(str(node.target) == "executorch_call_delegate" for node in graph.nodes)
+            print(f"{name}: {delegate_calls} XNNPACK delegate calls", flush=True)
+        model.write_program(edge.to_executorch(), Path(out_dir) / filename)
+
+    components = variant.get("components")
+    if components is None:
+        lower_and_write(dict(model.capture(variant)), variant["file"])
+    else:
+        if components.keys() != variant["methods"].keys() or len(set(components.values())) != len(components):
+            raise ValueError("Split export requires a distinct component file per method")
+        for name, program in model.capture(variant):
+            lower_and_write({name: program}, components[name])
