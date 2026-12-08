@@ -179,3 +179,12 @@ This run released methods between stages and used two calls per fixture, so
 these are individual timings including method load. The iPhone's thermal state
 changed from critical to serious. Peak process RSS was 939.8 MiB. This counter
 does not measure GPU allocations.
+
+The registered `--backend mlx` export produced a byte-distinct build of the
+same size, SHA-256
+`22dc39c6d02bd0f852326b768a4ddc2d8d3e1dd77e2fa324f0ca2ee6e3e34082`.
+The delegate graphs had matching execution metadata and weight contents,
+with different prefixes in some named weight references. The registered
+artifact passed text and the full mixed prompt on the iPhone. The mixed
+prompt took 23.980 s on the first call and 29.015 s on the second, with
+maximum absolute error `8.98e-5`.
