@@ -1,0 +1,8 @@
+{
+  "hf": "https://huggingface.co/software-mansion/versorMT-EU10",
+  "config": "{backend}/config.json",
+  "backends": [
+    "xnnpack",
+    "mlx"
+  ]
+}
