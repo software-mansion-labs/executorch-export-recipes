@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -223,7 +224,16 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
 
     const auto started = Clock::now();
     Module module(pte, Module::LoadMode::Mmap);
-    if (module.load() != Error::Ok) {
+    executorch::runtime::BackendOptions<1> coreml_options;
+    executorch::runtime::LoadBackendOptionsMap backend_options;
+    if (const char* compute_unit = std::getenv("EMBEDDINGGEMMA_COREML_COMPUTE_UNIT")) {
+      if (coreml_options.set_option("compute_unit", compute_unit) != Error::Ok ||
+          backend_options.set_options("CoreMLBackend", coreml_options.view()) != Error::Ok) {
+        throw std::runtime_error("Invalid Core ML compute unit option");
+      }
+      std::printf("coreml_compute_unit=%s\n", compute_unit);
+    }
+    if (module.load(backend_options) != Error::Ok) {
       throw std::runtime_error("Failed to load program");
     }
     std::printf("program_load_ms=%.2f\n", elapsed(started));

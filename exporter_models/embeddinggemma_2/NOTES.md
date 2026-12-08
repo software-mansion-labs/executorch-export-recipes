@@ -33,7 +33,18 @@ uv run --project exporter_models/embeddinggemma_2 \
   exports/embeddinggemma_2/fixtures
 ```
 
-The FP32 embedding tolerance is `atol=rtol=1e-4`. The eager adapter passed all eight cases with maximum absolute error `8.06e-8`. Device validation and benchmarks are in progress.
+The FP32 embedding tolerance is `atol=rtol=1e-4`. The eager adapters passed all
+eight cases with maximum absolute error `8.06e-8`. The recipe PTE's method
+metadata and embedded RNE schema matched the declared contract. Host runtime
+parity passed all eight cases with maximum absolute error `9.75e-5`.
+
+The media fixtures were prepared with FFmpeg 8.1.2. Source SHA-256 values:
+
+| File | SHA-256 |
+| --- | --- |
+| `cat.jpg` | `88b9eb3e6ec026c5ab96aab516f4a4a2773522a474abc52e934a52d86bba21e5` |
+| `jfk.wav` | `aa81c2552465568567e670f3823117e633900d16bd6202346a72f3c8464c74c8` |
+| `concert.mp4` | `63e7da1ecf0e1d0079d0d31e0fa3a7a13730daef28d8ea1741cfae23611ba7c4` |
 
 ## Device runners
 
@@ -75,3 +86,6 @@ pass the PTE filename, warmup count, measured iteration count, tolerance and
 optionally the fixture names. For memory-constrained runs, pass
 `--release-methods` before the fixture names. That mode unloads delegates
 as stages complete, so its timings include method reinitialization.
+
+For Core ML diagnostics, set `DEVICECTL_CHILD_EMBEDDINGGEMMA_COREML_COMPUTE_UNIT`
+when launching with `devicectl` to override the artifact's compute units.
