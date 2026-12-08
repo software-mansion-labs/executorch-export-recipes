@@ -89,9 +89,16 @@ Fixture load_fixture(const std::string& path) {
           make_tensor_ptr({1, 1120, 128}, std::move(data)),
           make_tensor_ptr({1, 1120}, read<int32_t>(prefix + ".1"))});
     } else if (kind == "image" || kind == "video") {
+      auto positions = read<int64_t>(prefix + ".1");
+      const auto patches = positions.size() / 2;
+      if ((patches != 630 && patches != 1260) || positions.size() != patches * 2 ||
+          data.size() != patches * 768) {
+        throw std::runtime_error("Invalid vision tensor sizes for " + prefix);
+      }
+      const int patch_count = static_cast<int>(patches);
       fixture.stages.push_back({"encode_vision", kind == "image" ? 258880 : 258884,
-          make_tensor_ptr({1, 1260, 768}, std::move(data)),
-          make_tensor_ptr({1, 1260, 2}, read<int64_t>(prefix + ".1"))});
+          make_tensor_ptr({1, patch_count, 768}, std::move(data)),
+          make_tensor_ptr({1, patch_count, 2}, std::move(positions))});
     } else {
       throw std::runtime_error("Unknown modality " + kind);
     }

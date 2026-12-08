@@ -1,4 +1,4 @@
-"""Generate real-input fixtures and check a loaded PTE on the host."""
+"""Generate fixtures, check loaded PTEs and export the smaller vision experiment."""
 
 import argparse
 import json
@@ -65,12 +65,13 @@ def write_case(root, name, ids, mask, media, reference):
 
 
 @torch.inference_mode()
-def prepare(root, image_path, audio_path, video_path):
+def prepare(root, image_path, audio_path, video_path, vision_soft_tokens=140):
     root.mkdir(parents=True, exist_ok=True)
     processor = AutoProcessor.from_pretrained(SOURCE, revision=REVISION)
     model = load_model()
     embed = Embed(model)
-    vision = EncodeVision(model, 1260)
+    patches_per_token = model.config.vision_config.pooling_kernel_size**2
+    vision = EncodeVision(model, vision_soft_tokens * patches_per_token)
     audio = EncodeAudio(model, 1120)
     image = Image.open(image_path).convert("RGB")
     wave = audio_clip(audio_path)
@@ -89,8 +90,8 @@ def prepare(root, image_path, audio_path, video_path):
     for name, inputs in cases.items():
         batch = processor(
             **inputs, return_tensors="pt",
-            images_kwargs={"max_soft_tokens": 140},
-            videos_kwargs={"max_soft_tokens": 140, "do_sample_frames": False},
+            images_kwargs={"max_soft_tokens": vision_soft_tokens},
+            videos_kwargs={"max_soft_tokens": vision_soft_tokens, "do_sample_frames": False},
             audio_kwargs={"sampling_rate": 16000},
         )
         model_inputs = {k: v for k, v in batch.items() if k != "mm_token_type_ids"}
@@ -139,21 +140,44 @@ def read(path, dtype, shape):
     return torch.from_numpy(np.fromfile(path, dtype=dtype).reshape(shape))
 
 
-def check_metadata(program, config):
+def check_metadata(program, methods):
     scalar_types = {"int32": 3, "int64": 4, "float32": 6}
-    for name, spec in config.items():
+    for name, spec in methods.items():
         meta = program.metadata(name)
         for label, count, get_tensor in (
             ("inputs", meta.num_inputs(), meta.input_tensor_meta),
             ("outputs", meta.num_outputs(), meta.output_tensor_meta),
         ):
             actual = [(list(get_tensor(i).sizes()), get_tensor(i).dtype()) for i in range(count)]
-            expected = [(tensor["shape"], scalar_types[tensor["dtype"]]) for tensor in spec[label]]
+            expected = [(tensor.shape, scalar_types[tensor.dtype]) for tensor in getattr(spec, label)]
             if actual != expected:
                 raise AssertionError(f"{name} {label}: {actual} vs {expected}")
 
 
-def check(pte, root):
+def vision_variant(soft_tokens):
+    from exporter import registry
+
+    spec = registry.load("embeddinggemma_2", backend="xnnpack")
+    variant = spec.default_variant()
+    vision = variant.methods["encode_vision"]
+    for tensor in vision.inputs:
+        tensor.shape[1] = soft_tokens * 9
+    for tensor in vision.outputs:
+        tensor.shape[1] = soft_tokens
+    return spec, variant
+
+
+def export_vision70(output_dir):
+    from exporter import registry
+    from exporter.pipeline import export_variant
+
+    spec, variant = vision_variant(70)
+    variant.file = "embeddinggemma_2_fp32_xnnpack_vision70.pte"
+    script = registry.export_script_path("embeddinggemma_2", "xnnpack")
+    export_variant(spec, variant, export_script=str(script), output_dir=str(output_dir))
+
+
+def check(pte, root, vision_soft_tokens=140):
     from executorch.runtime import Runtime
 
     program = Runtime.get().load_program(str(pte))
@@ -163,8 +187,9 @@ def check(pte, root):
         raise AssertionError(f"Unexpected PTE methods: {program.method_names}")
     (schema,) = program.load_method("get_model_schema").execute(())
     assert json.loads(schema) == json.loads(Path(__file__).with_name("schema.json").read_text())
-    config = json.loads((Path(__file__).parent / "xnnpack" / "config.json").read_text())
-    check_metadata(program, config["variants"][0]["methods"])
+    _, variant = vision_variant(vision_soft_tokens)
+    check_metadata(program, variant.methods)
+    vision_inputs = variant.methods["encode_vision"].inputs
     print("PTE method schema, shapes and dtypes match", flush=True)
     methods = {name: program.load_method(name) for name in sorted(tensor_methods)}
     for path in sorted(root.iterdir()):
@@ -177,7 +202,10 @@ def check(pte, root):
                 inputs = (read(path / f"{i}.0", "<f4", (1, 1120, 128)), read(path / f"{i}.1", "<i4", (1, 1120)))
                 outputs = methods["encode_audio"].execute(inputs)
             else:
-                inputs = (read(path / f"{i}.0", "<f4", (1, 1260, 768)), read(path / f"{i}.1", "<i8", (1, 1260, 2)))
+                inputs = (
+                    read(path / f"{i}.0", "<f4", vision_inputs[0].shape),
+                    read(path / f"{i}.1", "<i8", vision_inputs[1].shape),
+                )
                 outputs = methods["encode_vision"].execute(inputs)
             encoded[kind].append(tuple(t.clone() for t in outputs))
         for kind, outputs in encoded.items():
@@ -198,8 +226,14 @@ if __name__ == "__main__":
     verify = commands.add_parser("check")
     verify.add_argument("pte", type=Path)
     verify.add_argument("fixtures", type=Path)
+    for command in (build, verify):
+        command.add_argument("--vision-soft-tokens", type=int, choices=(70, 140), default=140)
+    experiment = commands.add_parser("export-vision70")
+    experiment.add_argument("output_dir", type=Path)
     args = parser.parse_args()
     if args.command == "prepare":
-        prepare(args.fixtures, args.image, args.audio, args.video)
+        prepare(args.fixtures, args.image, args.audio, args.video, args.vision_soft_tokens)
+    elif args.command == "check":
+        check(args.pte, args.fixtures, args.vision_soft_tokens)
     else:
-        check(args.pte, args.fixtures)
+        export_vision70(args.output_dir)

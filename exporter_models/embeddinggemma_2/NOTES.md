@@ -188,3 +188,63 @@ with different prefixes in some named weight references. The registered
 artifact passed text and the full mixed prompt on the iPhone. The mixed
 prompt took 23.980 s on the first call and 29.015 s on the second, with
 maximum absolute error `8.98e-5`.
+
+## 70-token vision experiment
+
+The smaller XNNPACK build uses 630 patches and up to 70 soft tokens per image
+or frame. The processor preserves aspect ratio, and the video fixture still
+uses the same three frames. The FP32 checkpoint, audio encoder, and backbone
+are shared with the 140-token experiment. The smaller variant is produced
+through the experimental command below.
+
+```sh
+model=exporter_models/embeddinggemma_2
+out=exports/embeddinggemma_2/vision70
+uv run --project "$model" python "$model/validate.py" export-vision70 "$out"
+uv run --project "$model" python "$model/validate.py" prepare \
+  "$out/fixtures" cat.jpg jfk.wav concert.mp4 --vision-soft-tokens 70
+uv run --project "$model" python "$model/validate.py" check \
+  "$out/embeddinggemma_2_fp32_xnnpack_vision70.pte" "$out/fixtures" --vision-soft-tokens 70
+```
+
+Each budget used its matching processor setting for the inputs and eager
+references. Both PTEs are 2,979,641,600 bytes. The FP32 runtime parity threshold
+is `atol=rtol=1e-4` against each variant's own eager reference. Cross-budget
+embedding cosine measures the change due to the visual token budget.
+
+| Fixture | Prompt tokens at 140 / 70 | Eager cosine across budgets |
+| --- | ---: | ---: |
+| Photo | 134 / 67 | 0.97853 |
+| Three-frame video | 368 / 206 | 0.97518 |
+| Mixed | 613 / 384 | 0.97740 |
+
+These are fixture-level comparisons. The paper's broader ablation reports a
+larger quality drop for visual documents. [EmbeddingGemma 2 paper, section 3.4](https://arxiv.org/html/2610.37364v1#S3.SS4)
+
+### Galaxy S20+ XNNPACK comparison
+
+Both runs used the same photo and three video frames, four threads, one
+warmup, and five timed calls after the first invocation. The timed interval
+includes the vision encoder, prompt assembly, and backbone. Host preprocessing
+is outside the interval. Android thermal status started at 0 in both runs and
+ended at 3 for 140 tokens and 2 for 70 tokens.
+
+| Fixture | First at 140 / 70 | Median / p95 at 140 | Median / p95 at 70 | Median speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Photo | 8.55 / 3.49 s | 5.89 / 5.99 s | 2.59 / 2.62 s | 2.28× |
+| Three-frame video | 18.14 / 7.97 s | 19.39 / 19.74 s | 8.33 / 8.65 s | 2.33× |
+
+Peak process RSS in the two-fixture sweep was 1,679 MiB at 140 tokens and
+1,541 MiB at 70 tokens. The 140-token PTE passed both checks. The 70-token
+PTE missed the strict FP32 threshold on both fixtures, with maximum absolute
+errors of `1.3500e-4` for the photo and `1.0234e-4` for video. Each had cosine
+above `0.999999` against its own 70-token eager reference. Text, code, audio,
+the mixed prompt, and both sequence bounds passed. On the host, the vision
+validity masks matched eager. Both the delegated backbone with eager vision
+and the eager backbone with delegated vision passed the final embedding
+threshold for photo and video when tested separately. The complete delegated
+path exceeded it for four values in the photo embedding and one in video.
+
+The 70-token artifact SHA-256 is
+`5b32673439be0f30589db168cdb12fae9d5925986ad9509d4fee5d2db45bbb28`.
+The 140-token export remains the default.
