@@ -34,3 +34,44 @@ uv run --project exporter_models/embeddinggemma_2 \
 ```
 
 The FP32 embedding tolerance is `atol=rtol=1e-4`. The eager adapter passed all eight cases with maximum absolute error `8.06e-8`. Device validation and benchmarks are in progress.
+
+## Device runners
+
+`device/` builds a benchmark against the installed headers and binaries in
+the neighboring `react-native-executorch` repository's `main` checkout. It
+runs the ExecuTorch native module with the same binary fixtures as the host.
+Timing begins after reading the fixtures, and includes media inference,
+prompt assembly and backbone inference. It reports the first invocation
+separately from warmed median and p95, and reports peak process RSS.
+
+```sh
+RNE_NATIVE="$(cd ../react-native-executorch/packages/react-native-executorch/third-party && pwd)"
+cmake -S exporter_models/embeddinggemma_2/device -B exports/eg2-android -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared \
+  -DCMAKE_BUILD_TYPE=Release -DET_NATIVE="$RNE_NATIVE"
+cmake --build exports/eg2-android
+```
+
+Push the runner, fixtures, PTE, and the `arm64-v8a` shared libraries to an
+ADB shell directory. Include the NDK's `libc++_shared.so` and, if required by
+the core binary, `libfbjni.so` from the React Native Gradle dependency.
+Use the core binary's SONAME (or a symlink with that name). Set
+`LD_PRELOAD=./libexecutorch.so` to share the core registry with the delegate.
+
+```sh
+LD_PRELOAD=./libexecutorch.so LD_LIBRARY_PATH=. ./embedding_bench \
+  ./libxnnpack_executorch_backend.so embeddinggemma_2_fp32_xnnpack.pte \
+  fixtures 2 10 0.0001
+```
+
+On iOS, configure a device build with `-G Xcode -DCMAKE_SYSTEM_NAME=iOS
+-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0`, the same
+`ET_NATIVE`, and `-DET_BUNDLE_ID=<your-development-bundle-id>`. Build and sign
+the `embedding_bench` target. Install with `xcrun devicectl device install app`,
+copy the PTE and fixtures into the app's `Documents` directory, then launch
+with `xcrun devicectl device process launch --console`. After the bundle ID,
+pass the PTE filename, warmup count, measured iteration count, tolerance and
+optionally the fixture names. For memory-constrained runs, pass
+`--release-methods` before the fixture names. That mode unloads delegates
+as stages complete, so its timings include method reinitialization.

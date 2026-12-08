@@ -1,5 +1,5 @@
 {
-  "$schema": "https://huggingface.co/software-mansion/react-native-executorch-config/resolve/main/model-config.schema.json",
+  "$schema": "https://huggingface.co/software-mansion/react-native-executorch-spec/resolve/main/config.schema.json",
   "model": "embeddinggemma_2",
   "family": "embeddinggemma",
   "capabilities": [

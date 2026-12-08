@@ -6,16 +6,17 @@
 #include <vector>
 
 int run_benchmarks(const char*, const char*, int, int, float,
-                   const std::vector<std::string>&);
+                   const std::vector<std::string>&, bool);
 
-@interface BenchmarkAppDelegate : UIResponder <UIApplicationDelegate>
+@interface BenchmarkSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(strong, nonatomic) UIWindow* window;
 @end
 
-@implementation BenchmarkAppDelegate
+@implementation BenchmarkSceneDelegate
 
-- (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+- (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session
+      options:(UISceneConnectionOptions*)options {
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
     self.window.rootViewController = [[UIViewController alloc] init];
     self.window.rootViewController.view.backgroundColor = UIColor.systemBackgroundColor;
     [self.window makeKeyAndVisible];
@@ -31,21 +32,28 @@ int run_benchmarks(const char*, const char*, int, int, float,
             NSURL* pte = [docs URLByAppendingPathComponent:args[1]];
             NSURL* fixtures = [docs URLByAppendingPathComponent:@"fixtures"];
             std::vector<std::string> cases{"text", "code", "image", "audio", "video", "mixed", "min", "max"};
-            if (args.count > 5) {
+            const bool releaseMethods = args.count > 5 && [args[5] isEqualToString:@"--release-methods"];
+            const NSUInteger firstCase = releaseMethods ? 6 : 5;
+            if (args.count > firstCase) {
                 cases.clear();
-                for (NSUInteger i = 5; i < args.count; ++i) {
+                for (NSUInteger i = firstCase; i < args.count; ++i) {
                     cases.emplace_back(args[i].UTF8String);
                 }
             }
             std::printf("thermal_state_start=%ld\n", (long)NSProcessInfo.processInfo.thermalState);
             const int result = run_benchmarks(pte.fileSystemRepresentation, fixtures.fileSystemRepresentation,
-                                             args[2].intValue, args[3].intValue, args[4].floatValue, cases);
+                                             args[2].intValue, args[3].intValue, args[4].floatValue, cases, releaseMethods);
             std::printf("thermal_state_end=%ld result=%d\n", (long)NSProcessInfo.processInfo.thermalState, result);
             std::fflush(stdout);
         }
     });
-    return YES;
 }
+@end
+
+@interface BenchmarkAppDelegate : UIResponder <UIApplicationDelegate>
+@end
+
+@implementation BenchmarkAppDelegate
 @end
 
 int main(int argc, char** argv) {

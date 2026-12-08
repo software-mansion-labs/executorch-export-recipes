@@ -1,6 +1,7 @@
 """Generate real-input fixtures and check a loaded PTE on the host."""
 
 import argparse
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -138,14 +139,34 @@ def read(path, dtype, shape):
     return torch.from_numpy(np.fromfile(path, dtype=dtype).reshape(shape))
 
 
+def check_metadata(program, config):
+    scalar_types = {"int32": 3, "int64": 4, "float32": 6}
+    for name, spec in config.items():
+        meta = program.metadata(name)
+        for label, count, get_tensor in (
+            ("inputs", meta.num_inputs(), meta.input_tensor_meta),
+            ("outputs", meta.num_outputs(), meta.output_tensor_meta),
+        ):
+            actual = [(list(get_tensor(i).sizes()), get_tensor(i).dtype()) for i in range(count)]
+            expected = [(tensor["shape"], scalar_types[tensor["dtype"]]) for tensor in spec[label]]
+            if actual != expected:
+                raise AssertionError(f"{name} {label}: {actual} vs {expected}")
+
+
 def check(pte, root):
     from executorch.runtime import Runtime
 
     program = Runtime.get().load_program(str(pte))
-    assert program.method_names == {"forward", "encode_vision", "encode_audio"}
-    methods = {name: program.load_method(name) for name in sorted(program.method_names)}
-    for name, method in methods.items():
-        print(name, method.metadata)
+    tensor_methods = {"forward", "encode_vision", "encode_audio"}
+    expected_methods = tensor_methods | {"get_model_schema"}
+    if program.method_names != expected_methods:
+        raise AssertionError(f"Unexpected PTE methods: {program.method_names}")
+    (schema,) = program.load_method("get_model_schema").execute(())
+    assert json.loads(schema) == json.loads(Path(__file__).with_name("schema.json").read_text())
+    config = json.loads((Path(__file__).parent / "xnnpack" / "config.json").read_text())
+    check_metadata(program, config["variants"][0]["methods"])
+    print("PTE method schema, shapes and dtypes match", flush=True)
+    methods = {name: program.load_method(name) for name in sorted(tensor_methods)}
     for path in sorted(root.iterdir()):
         ids = read(path / "ids", "<i8", (1, -1))
         mask = read(path / "mask", "<i4", ids.shape)

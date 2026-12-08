@@ -1,6 +1,7 @@
 #include <executorch/extension/module/module.h>
 #include <executorch/extension/tensor/tensor.h>
 #include <executorch/extension/threadpool/threadpool.h>
+#include <executorch/runtime/backend/interface.h>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,7 @@
 #include <sys/resource.h>
 #include <vector>
 
+using executorch::aten::ScalarType;
 using executorch::extension::make_tensor_ptr;
 using executorch::extension::TensorPtr;
 using executorch::extension::module::Module;
@@ -98,11 +100,16 @@ Fixture load_fixture(const std::string& path) {
 
 // Execute every media encoder, assemble the prompt, then run the shared backbone.
 // Do this on every iteration so video latency includes each sampled frame.
-std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture) {
+std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture, bool release_methods) {
   const int length = static_cast<int>(fixture.ids.size());
   std::vector<float> media(length * kHidden);
   std::vector<bool> filled(length);
+  std::string last_method;
   for (const auto& stage : fixture.stages) {
+    if (release_methods && !last_method.empty() && last_method != stage.method) {
+      module.unload_method(last_method);
+    }
+    last_method = stage.method;
     auto output = execute(module, stage.method, {*stage.input, *stage.positions});
     const auto& tokens = output.at(0).toTensor();
     const auto& valid = output.at(1).toTensor();
@@ -128,8 +135,11 @@ std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture) {
       throw std::runtime_error("Missing soft token for a media placeholder");
     }
   }
-  auto ids = make_tensor_ptr({1, length}, fixture.ids.data());
-  auto mask = make_tensor_ptr({1, length}, fixture.mask.data());
+  if (release_methods && !last_method.empty()) {
+    module.unload_method(last_method);
+  }
+  auto ids = make_tensor_ptr({1, length}, fixture.ids.data(), ScalarType::Long);
+  auto mask = make_tensor_ptr({1, length}, fixture.mask.data(), ScalarType::Int);
   auto token_embeddings = make_tensor_ptr({1, length, kHidden}, media.data());
   auto output = execute(module, "forward", {*ids, *mask, *token_embeddings});
   const auto& embedding = output.at(0).toTensor();
@@ -138,11 +148,14 @@ std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture) {
   }
   std::array<float, kEmbedding> result;
   std::copy_n(embedding.const_data_ptr<float>(), kEmbedding, result.begin());
+  if (release_methods) {
+    module.unload_method("forward");
+  }
   return result;
 }
 
 bool benchmark(Module& module, const std::string& root, const std::string& name,
-               int warmups, int iterations, float tolerance) {
+               int warmups, int iterations, float tolerance, bool release_methods) {
   auto fixture = load_fixture(root + "/" + name);
   std::vector<double> timings;
   double first_ms = 0;
@@ -151,7 +164,7 @@ bool benchmark(Module& module, const std::string& root, const std::string& name,
   bool passed = true;
   for (int i = 0; i < 1 + warmups + iterations; ++i) {
     const auto started = Clock::now();
-    const auto output = run_case(module, fixture);
+    const auto output = run_case(module, fixture, release_methods);
     const double ms = elapsed(started);
     if (i == 0) {
       first_ms = ms;
@@ -191,15 +204,21 @@ bool benchmark(Module& module, const std::string& root, const std::string& name,
 } // namespace
 
 int run_benchmarks(const char* pte, const char* fixtures, int warmups, int iterations,
-                   float tolerance, const std::vector<std::string>& cases) {
+                   float tolerance, const std::vector<std::string>& cases, bool release_methods) {
   try {
     if (warmups < 0 || iterations < 1 || tolerance <= 0) {
       throw std::runtime_error("Invalid warmup, iteration count or tolerance");
     }
     auto* pool = executorch::extension::threadpool::get_threadpool();
     pool->_unsafe_reset_threadpool(4);
-    std::printf("threads=%zu warmups=%d iterations=%d atol=rtol=%.6g\n",
-                pool->get_thread_count(), warmups, iterations, tolerance);
+    std::printf("threads=%zu warmups=%d iterations=%d atol=rtol=%.6g release_methods=%d\n",
+                pool->get_thread_count(), warmups, iterations, tolerance, release_methods);
+    for (size_t i = 0; i < executorch::runtime::get_num_registered_backends(); ++i) {
+      auto name = executorch::runtime::get_backend_name(i);
+      if (name.ok()) {
+        std::printf("registered_backend=%s\n", name.get());
+      }
+    }
     std::fflush(stdout);
 
     const auto started = Clock::now();
@@ -211,7 +230,7 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
     std::fflush(stdout);
     bool passed = true;
     for (const auto& name : cases) {
-      passed = benchmark(module, fixtures, name, warmups, iterations, tolerance) && passed;
+      passed = benchmark(module, fixtures, name, warmups, iterations, tolerance, release_methods) && passed;
     }
     return passed ? 0 : 1;
   } catch (const std::exception& error) {
@@ -225,7 +244,7 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
 
 int main(int argc, char** argv) {
   if (argc < 7) {
-    std::fprintf(stderr, "Usage: %s <backend.so> <model.pte> <fixtures> <warmups> <runs> <atol> [cases...]\n", argv[0]);
+    std::fprintf(stderr, "Usage: %s <backend.so> <model.pte> <fixtures> <warmups> <runs> <atol> [--release-methods] [cases...]\n", argv[0]);
     return 2;
   }
   void* backend = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
@@ -234,9 +253,12 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> cases{"text", "code", "image", "audio", "video", "mixed", "min", "max"};
-  if (argc > 7) {
-    cases.assign(argv + 7, argv + argc);
+  const bool release_methods = argc > 7 && std::string(argv[7]) == "--release-methods";
+  const int first_case = release_methods ? 8 : 7;
+  if (argc > first_case) {
+    cases.assign(argv + first_case, argv + argc);
   }
-  return run_benchmarks(argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]), std::stof(argv[6]), cases);
+  return run_benchmarks(argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]),
+                        std::stof(argv[6]), cases, release_methods);
 }
 #endif
