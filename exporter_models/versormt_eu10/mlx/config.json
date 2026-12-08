@@ -6,7 +6,7 @@
     "translation"
   ],
   "backend": "mlx",
-  "license": "apache-2.0",
+  "license": "software-mansion-ai-license",
   "tokenizer": "../tokenizer.json",
   "variants": [
     {

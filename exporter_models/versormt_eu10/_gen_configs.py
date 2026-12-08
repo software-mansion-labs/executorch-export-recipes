@@ -43,7 +43,7 @@ def methods(src: int, backend: str) -> dict:
 for backend, (src, variants) in BACKENDS.items():
     cfg = {
         "$schema": SCHEMA, "model": "versormt_eu10", "family": "versormt",
-        "capabilities": ["translation"], "backend": backend, "license": "apache-2.0",
+        "capabilities": ["translation"], "backend": backend, "license": "software-mansion-ai-license",
         "tokenizer": "../tokenizer.json",
         "variants": [
             {"file": f"versormt_eu10_{backend}_{suffix}.pte", "precision": p, "quantized": q, **extra,
