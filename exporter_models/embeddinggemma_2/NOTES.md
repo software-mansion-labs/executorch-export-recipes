@@ -19,6 +19,20 @@ The PTE exposes three methods. A caller uses the upstream processor to tokenize 
 
 The caller processes each media item separately, including one vision call per sampled video frame. Insert valid rows from each encoder in the processor's placeholder order for that modality and pass the combined tensor to `forward`. Pass zeros for the aligned media tensor at text and padding positions. Select the number of frames or media items before preprocessing so the expanded sequence fits 1,024 tokens. Each call accepts a single prompt.
 
+## MLX and XNNPACK on iOS
+
+```sh
+uv run --project exporter_models/embeddinggemma_2 exporter export embeddinggemma_2 \
+  --backend mlx --output-dir exports/embeddinggemma_2/mlx
+```
+
+This recipe lowers the shared embedding method and audio encoder to MLX.
+The vision method uses XNNPACK, including for video frames. The native
+runtime needs both delegates enabled. Use the iOS device slice and provision
+`mlx.metallib` from the same React Native ExecuTorch release as the MLX library.
+The delegate serialization uses the ExecuTorch 1.6 wire format
+(`StackNode` at union value 112).
+
 ## Real-input validation
 
 Fixture sources are the [cat photo](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/pipeline-cat-chonk.jpeg), [JFK speech](https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav), and [concert video](https://huggingface.co/datasets/merve/vlm_test_images/resolve/main/concert.mp4). The fixture generator uses ffmpeg to take the first four seconds of speech and three video frames at 1 fps. It runs the original Transformers forward pass with attention-mask mean pooling and L2 normalization, compares the export adapters, and writes preprocessed inputs and reference embeddings for identical host and device checks. It also checks the minimum and maximum backbone lengths, including padding and the sliding-window boundary.
@@ -122,3 +136,46 @@ SHA-256 `3f23b923ec30c0c57cf91450f6522d6a087c74df971b90e57ec99d718fd253dd`.
 That PTE passed all eight parity fixtures on both the macOS and Galaxy
 runtimes. Offline inspection found 507 XNNPACK partitions in the backbone,
 213 in vision and 461 in audio. Per-operator timings were unmeasured.
+
+## Delegate investigation
+
+- Fully delegated MLX FP32 passed text and code, audio, and both sequence bounds
+  on the iPhone. The warmed medians were 40.90 ms for text, 45.28 ms for code and
+  464.21 ms for audio. A static vision-mask rewrite fixed the returned token
+  count. Image, video and mixed parity still failed, with minimum cosine
+  similarities of 0.9654, 0.9829 and 0.9864 respectively.
+- Core ML FP16 with CPU/GPU compute units passed text and code on the iPhone,
+  with medians of 136.74 and 146.35 ms and maximum absolute error `2.46e-4`.
+  The first text call took 46.82 s. Core ML failed while compiling the image
+  partition because the device ran out of storage. The trial used iOS 18
+  deployment, independent Core ML partitions per method, and an integer cast
+  around the audio mask gather for Core ML's input dtype constraint.
+- The Vulkan FP16 trial used a dynamic Vulkan backbone, a static Vulkan vision
+  graph, 2,048-dimension texture limits, and XNNPACK audio. The Galaxy loaded
+  the program and registered both delegates. The ADB shell stopped responding
+  before the first result. Vulkan has no correctness or latency result.
+- An experimental 761 MiB dynamic INT8 XNNPACK build used per-channel linears
+  and weight-only INT8 token embeddings with the original embedding scale.
+  The host wheel lacks `quantized_decomposed::embedding_byte.dtype_out`, and
+  Android's USB connection dropped during the artifact transfer.
+
+### MLX with XNNPACK vision
+
+The hybrid passed all eight iPhone cases at `atol=rtol=1e-4`. Its worst absolute
+error was `8.98e-5`. The PTE contains one MLX backbone partition, 13 MLX audio
+partitions and 213 XNNPACK vision partitions. It is 2,978,605,824 bytes,
+SHA-256 `143ea6cc2a884db21868dac7b4fc10561e6996b6c294533d7db6f009efe7f4dc`.
+
+| Fixture | First / second invocation |
+| --- | ---: |
+| Text | 5.608 s / 56.10 ms |
+| Code | 58.32 / 66.26 ms |
+| Image | 8.066 / 7.812 s |
+| Audio | 5.992 / 3.381 s |
+| Three-frame video | 18.437 / 19.675 s |
+| Mixed | 28.118 / 28.262 s |
+
+This run released methods between stages and used two calls per fixture, so
+these are individual timings including method load. The iPhone's thermal state
+changed from critical to serious. Peak process RSS was 939.8 MiB. This counter
+does not measure GPU allocations.

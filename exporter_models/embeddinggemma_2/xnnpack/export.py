@@ -1,6 +1,5 @@
 import importlib.util
 import sys
-import tempfile
 from pathlib import Path
 
 
@@ -26,17 +25,4 @@ def export(config: dict, out_dir: str) -> None:
         graph = edge.exported_program(name).graph
         delegate_calls = sum(str(node.target) == "executorch_call_delegate" for node in graph.nodes)
         print(f"{name}: {delegate_calls} XNNPACK delegate calls", flush=True)
-    program = edge.to_executorch()
-    path = Path(out_dir) / variant["file"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".pte.tmp", delete=False) as file:
-        temp_path = Path(file.name)
-        try:
-            program.write_to_file(file)
-        except BaseException:
-            temp_path.unlink(missing_ok=True)
-            raise
-    try:
-        temp_path.replace(path)
-    finally:
-        temp_path.unlink(missing_ok=True)
+    model.write_program(edge.to_executorch(), Path(out_dir) / variant["file"])

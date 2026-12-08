@@ -1,5 +1,8 @@
 """Export adapters for Google's Apache-2.0 EmbeddingGemma 2 checkpoint."""
 
+import tempfile
+from pathlib import Path
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -134,3 +137,18 @@ def capture(variant):
         dynamic = ({1: tokens}, {1: tokens}, {1: tokens}) if name == "forward" else None
         print(f"Capturing {name}", flush=True)
         yield name, torch.export.export(wrapper.eval(), tuple(inputs), dynamic_shapes=dynamic)
+
+
+def write_program(program, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".pte.tmp", delete=False) as file:
+        temp_path = Path(file.name)
+        try:
+            program.write_to_file(file)
+        except BaseException:
+            temp_path.unlink(missing_ok=True)
+            raise
+    try:
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)

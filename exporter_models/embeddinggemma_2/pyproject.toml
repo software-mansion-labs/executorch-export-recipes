@@ -9,7 +9,6 @@ dependencies = [
     "executorch==1.4.1",
     "transformers==5.20.0",
     "safetensors==0.8.0",
-    "coremltools==9.0",
 ]
 
 [tool.uv]
