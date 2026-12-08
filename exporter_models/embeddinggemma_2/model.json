@@ -1,0 +1,7 @@
+{
+  "hf": "https://huggingface.co/google/embeddinggemma-2",
+  "config": "{backend}/config.json",
+  "backends": [
+    "xnnpack"
+  ]
+}

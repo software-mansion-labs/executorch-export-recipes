@@ -1,0 +1,242 @@
+#include <executorch/extension/module/module.h>
+#include <executorch/extension/tensor/tensor.h>
+#include <executorch/extension/threadpool/threadpool.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <sys/resource.h>
+#include <vector>
+
+using executorch::extension::make_tensor_ptr;
+using executorch::extension::TensorPtr;
+using executorch::extension::module::Module;
+using executorch::runtime::Error;
+using executorch::runtime::EValue;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr int kHidden = 512;
+constexpr int kEmbedding = 768;
+
+double elapsed(Clock::time_point start) {
+  return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+template <typename T>
+std::vector<T> read(const std::string& path) {
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  const auto bytes = file.tellg();
+  if (bytes < 0 || bytes % sizeof(T) != 0) {
+    throw std::runtime_error("Invalid fixture " + path);
+  }
+  std::vector<T> data(static_cast<size_t>(bytes) / sizeof(T));
+  file.seekg(0);
+  if (!file.read(reinterpret_cast<char*>(data.data()), bytes)) {
+    throw std::runtime_error("Cannot read " + path);
+  }
+  return data;
+}
+
+std::vector<EValue> execute(Module& module, const std::string& method,
+                            const std::vector<EValue>& args) {
+  auto result = module.execute(method, args);
+  if (!result.ok()) {
+    throw std::runtime_error(method + " failed with ExecuTorch error " +
+                             std::to_string(static_cast<int>(result.error())));
+  }
+  return std::move(result.get());
+}
+
+struct Stage {
+  std::string method;
+  int64_t placeholder;
+  TensorPtr input;
+  TensorPtr positions;
+};
+
+struct Fixture {
+  std::vector<int64_t> ids;
+  std::vector<int32_t> mask;
+  std::vector<float> expected;
+  std::vector<Stage> stages;
+};
+
+Fixture load_fixture(const std::string& path) {
+  Fixture fixture{
+      read<int64_t>(path + "/ids"), read<int32_t>(path + "/mask"),
+      read<float>(path + "/reference"), {}};
+  std::ifstream file(path + "/stages.txt");
+  if (!file || fixture.ids.size() < 2 || fixture.ids.size() > 1024 ||
+      fixture.ids.size() != fixture.mask.size() || fixture.expected.size() != kEmbedding) {
+    throw std::runtime_error("Invalid fixture manifest " + path);
+  }
+  std::string kind;
+  while (file >> kind) {
+    const auto prefix = path + "/" + std::to_string(fixture.stages.size());
+    auto data = read<float>(prefix + ".0");
+    if (kind == "audio") {
+      fixture.stages.push_back({"encode_audio", 258881,
+          make_tensor_ptr({1, 1120, 128}, std::move(data)),
+          make_tensor_ptr({1, 1120}, read<int32_t>(prefix + ".1"))});
+    } else if (kind == "image" || kind == "video") {
+      fixture.stages.push_back({"encode_vision", kind == "image" ? 258880 : 258884,
+          make_tensor_ptr({1, 1260, 768}, std::move(data)),
+          make_tensor_ptr({1, 1260, 2}, read<int64_t>(prefix + ".1"))});
+    } else {
+      throw std::runtime_error("Unknown modality " + kind);
+    }
+  }
+  return fixture;
+}
+
+// Execute every media encoder, assemble the prompt, then run the shared backbone.
+// Do this on every iteration so video latency includes each sampled frame.
+std::array<float, kEmbedding> run_case(Module& module, Fixture& fixture) {
+  const int length = static_cast<int>(fixture.ids.size());
+  std::vector<float> media(length * kHidden);
+  std::vector<bool> filled(length);
+  for (const auto& stage : fixture.stages) {
+    auto output = execute(module, stage.method, {*stage.input, *stage.positions});
+    const auto& tokens = output.at(0).toTensor();
+    const auto& valid = output.at(1).toTensor();
+    const auto* features = tokens.const_data_ptr<float>();
+    const auto* mask = valid.const_data_ptr<int32_t>();
+    int position = 0;
+    for (int i = 0; i < valid.numel(); ++i) {
+      if (!mask[i]) {
+        continue;
+      }
+      while (position < length && (filled[position] || fixture.ids[position] != stage.placeholder)) {
+        ++position;
+      }
+      if (position == length) {
+        throw std::runtime_error("More media soft tokens than matching placeholders");
+      }
+      std::copy_n(features + i * kHidden, kHidden, media.data() + position * kHidden);
+      filled[position] = true;
+    }
+  }
+  for (int i = 0; i < length; ++i) {
+    if ((fixture.ids[i] == 258880 || fixture.ids[i] == 258881 || fixture.ids[i] == 258884) && !filled[i]) {
+      throw std::runtime_error("Missing soft token for a media placeholder");
+    }
+  }
+  auto ids = make_tensor_ptr({1, length}, fixture.ids.data());
+  auto mask = make_tensor_ptr({1, length}, fixture.mask.data());
+  auto token_embeddings = make_tensor_ptr({1, length, kHidden}, media.data());
+  auto output = execute(module, "forward", {*ids, *mask, *token_embeddings});
+  const auto& embedding = output.at(0).toTensor();
+  if (embedding.dim() != 2 || embedding.size(0) != 1 || embedding.size(1) != kEmbedding) {
+    throw std::runtime_error("Unexpected embedding shape");
+  }
+  std::array<float, kEmbedding> result;
+  std::copy_n(embedding.const_data_ptr<float>(), kEmbedding, result.begin());
+  return result;
+}
+
+bool benchmark(Module& module, const std::string& root, const std::string& name,
+               int warmups, int iterations, float tolerance) {
+  auto fixture = load_fixture(root + "/" + name);
+  std::vector<double> timings;
+  double first_ms = 0;
+  float max_abs = 0;
+  double min_cosine = 1;
+  bool passed = true;
+  for (int i = 0; i < 1 + warmups + iterations; ++i) {
+    const auto started = Clock::now();
+    const auto output = run_case(module, fixture);
+    const double ms = elapsed(started);
+    if (i == 0) {
+      first_ms = ms;
+    } else if (i > warmups) {
+      timings.push_back(ms);
+    }
+    double dot = 0, actual_norm = 0, reference_norm = 0;
+    for (int j = 0; j < kEmbedding; ++j) {
+      const float ref = fixture.expected[j];
+      const float abs = std::abs(output[j] - ref);
+      passed = passed && std::isfinite(output[j]) && abs <= tolerance * (1 + std::abs(ref));
+      max_abs = std::max(max_abs, abs);
+      dot += output[j] * double(ref);
+      actual_norm += output[j] * double(output[j]);
+      reference_norm += ref * double(ref);
+    }
+    min_cosine = std::min(min_cosine, dot / std::sqrt(actual_norm * reference_norm));
+  }
+  std::sort(timings.begin(), timings.end());
+  const double median = (timings[(timings.size() - 1) / 2] + timings[timings.size() / 2]) / 2;
+  const double p95 = timings[static_cast<size_t>(std::ceil(0.95 * timings.size())) - 1];
+  rusage usage{};
+  getrusage(RUSAGE_SELF, &usage);
+#ifdef __APPLE__
+  const double peak_mib = usage.ru_maxrss / (1024.0 * 1024);
+#else
+  const double peak_mib = usage.ru_maxrss / 1024.0;
+#endif
+  std::printf("%s tokens=%zu stages=%zu first_ms=%.2f median_ms=%.2f p95_ms=%.2f "
+              "peak_rss_mib=%.1f max_abs=%.8g min_cosine=%.9f parity=%s\n",
+              name.c_str(), fixture.ids.size(), fixture.stages.size(), first_ms,
+              median, p95, peak_mib, max_abs, min_cosine, passed ? "pass" : "FAIL");
+  std::fflush(stdout);
+  return passed;
+}
+
+} // namespace
+
+int run_benchmarks(const char* pte, const char* fixtures, int warmups, int iterations,
+                   float tolerance, const std::vector<std::string>& cases) {
+  try {
+    if (warmups < 0 || iterations < 1 || tolerance <= 0) {
+      throw std::runtime_error("Invalid warmup, iteration count or tolerance");
+    }
+    auto* pool = executorch::extension::threadpool::get_threadpool();
+    pool->_unsafe_reset_threadpool(4);
+    std::printf("threads=%zu warmups=%d iterations=%d atol=rtol=%.6g\n",
+                pool->get_thread_count(), warmups, iterations, tolerance);
+    std::fflush(stdout);
+
+    const auto started = Clock::now();
+    Module module(pte, Module::LoadMode::Mmap);
+    if (module.load() != Error::Ok) {
+      throw std::runtime_error("Failed to load program");
+    }
+    std::printf("program_load_ms=%.2f\n", elapsed(started));
+    std::fflush(stdout);
+    bool passed = true;
+    for (const auto& name : cases) {
+      passed = benchmark(module, fixtures, name, warmups, iterations, tolerance) && passed;
+    }
+    return passed ? 0 : 1;
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return 2;
+  }
+}
+
+#ifndef EMBEDDINGGEMMA_IOS
+#include <dlfcn.h>
+
+int main(int argc, char** argv) {
+  if (argc < 7) {
+    std::fprintf(stderr, "Usage: %s <backend.so> <model.pte> <fixtures> <warmups> <runs> <atol> [cases...]\n", argv[0]);
+    return 2;
+  }
+  void* backend = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
+  if (!backend) {
+    std::fprintf(stderr, "Cannot load backend: %s\n", dlerror());
+    return 2;
+  }
+  std::vector<std::string> cases{"text", "code", "image", "audio", "video", "mixed", "min", "max"};
+  if (argc > 7) {
+    cases.assign(argv + 7, argv + argc);
+  }
+  return run_benchmarks(argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]), std::stof(argv[6]), cases);
+}
+#endif
