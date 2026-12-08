@@ -227,3 +227,8 @@ the int8-encoder k8 (41.4/41.6/41.7, 3 runs). Run `versormt-ship`.
 
 MLX bf16 dropped (2026-12-08), as XNNPACK fp32 was: 56.01 vs 55.94 chrF for int8, 163 vs 135 MB, slower decode.
 The last bf16 file stays at HF 8dc47456.
+
+RNE end to end after the #1673 empty-output fix (2026-12-08, models from HF tag v1.0.0, run `versormt-fix`, 3 runs each,
+en->de passage, output 120 chars in every run): iPhone 16 XNNPACK int8 47.4 / 47.0 / 47.0 ms, MLX int8 42.7 / 43.9 / 43.3 ms;
+Galaxy S26 Ultra XNNPACK int8 35.0 / 36.9 / 37.6 ms. Runs `versormt-k` and `versormt-ship` returned empty text (units 0)
+from that bug; their timings stand (decode call counts unchanged).
