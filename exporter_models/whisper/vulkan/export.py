@@ -253,8 +253,10 @@ def export(config: dict, out_dir: str) -> str:
             decoder.embed_positions.weight
         )
 
+    # The power spectrum and mel matmul land in an fp16 Vulkan partition (force_fp16 in
+    # every variant), where quiet audio underflows, so scale to unit peak first.
     preprocessor = preprocessor_mod.ProcessorTorchModule(
-        AutoProcessor.from_pretrained(f"openai/whisper-{size}")
+        AutoProcessor.from_pretrained(f"openai/whisper-{size}"), normalize_peak=True
     ).eval()
 
     encoder_wrapper = _EncoderWrapper(
