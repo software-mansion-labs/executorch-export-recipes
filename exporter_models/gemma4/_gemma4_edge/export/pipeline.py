@@ -549,7 +549,10 @@ def _setup_caches_and_transforms(
     if A.int8_kv_cache:
         # Constraint 6. Bit-exact vs fp32 in eager across four prompts; cuts a
         # 16k-position KV buffer from ~900 MB to ~240 MB.
-        replace_kv_cache_with_quantized_kv_cache(model)
+        replace_kv_cache_with_quantized_kv_cache(
+            model,
+            max_sliding_prefill_len=L.prefill_len if A.windowed_kv_cache else None,
+        )
         _say(verbose, "[caches] replace_kv_cache_with_quantized_kv_cache")
 
     if A.ring_kv_cache:

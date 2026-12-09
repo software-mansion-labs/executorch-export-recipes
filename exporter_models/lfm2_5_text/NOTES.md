@@ -255,3 +255,35 @@ the corresponding runs measured 5.5 and 4.9 tok/s. Reports and artifact hashes
 are published alongside the models in `2_6b/validation.json` and
 `2_6b/export_manifest.json` at `v0.11.0`
 (commit `59878269872c648d22f9e6815a4d4890d9728485`).
+
+## Short-convolution rewinds
+
+The export patch threads the runner's absolute token position into the
+upstream ShortConvBlock. Each layer stores one gated activation per context
+position and reads the preceding two activations, with zero padding before
+position zero. Replay can branch from any valid cached prefix. This adds
+`max_context_len × hidden_size × sizeof(dtype)` bytes of history per
+convolution layer. The same cache rule is used by XNNPACK, MLX and Vulkan.
+Vulkan keeps convolution-history reads and writes on the portable CPU path
+so the delegate cannot prepack the mutable buffer as a constant reference.
+
+### LFM2.5 2.6B XNNPACK on ExecuTorch 1.6
+
+The XNNPACK export retains the published 8192-token context, 128-token prefill
+limit and 256 MiB attention KV cache. Its 22 convolution layers add 1.375 GiB
+of position-indexed history. The ExecuTorch 1.6 wheel requires Python 3.11 or
+later. This export used Python 3.11, Torch 2.14.0, TorchAO 0.18.0, and the pinned
+checkpoint from `_params.py`.
+
+```bash
+PYTHONPATH=src OMP_NUM_THREADS=4 python -m exporter.cli export lfm2_5_text \
+  --size 2_6b --backend xnnpack --output-dir out/2_6b/xnnpack
+```
+
+The Galaxy S20+ and iPhone 17 Pro simulator replayed all 128,000 logits
+exactly after rewinding from position 1536 and restarting from zero. The
+simulator also replayed all logits exactly after filling the 8192-token
+context. At five uninterrupted positions, the repaired and October exports
+produced bit-identical logits on each platform and had the same agreement with
+eager PyTorch. Peak native PSS on Android rose from 1.81 to 3.20 GiB. Peak
+native physical footprint in the simulator rose from 1.72 to 3.09 GiB.
