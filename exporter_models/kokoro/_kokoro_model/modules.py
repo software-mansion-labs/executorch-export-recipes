@@ -32,6 +32,60 @@ class LayerNorm(nn.Module):
         return x.transpose(1, -1)
 
 
+class MaskedBiLSTM(nn.Module):
+    """A bidirectional LSTM over the first `valid` steps of a padded sequence.
+
+    Stands in for the `pack_padded_sequence` calls that do not export: on a
+    padded input a plain bidirectional LSTM starts its backward pass in the
+    padding and reaches the last real step in a state the padding wrote. Here
+    the backward direction is fed the valid steps reversed, with static shapes.
+    The reversal is a permutation matmul, not a gather, because coremltools
+    turns computed indices into floats and then rejects them as gather indices.
+    Outputs at padded steps are meaningless and must stay masked downstream.
+    """
+
+    _NAMES = ("weight_ih_l0", "weight_hh_l0", "bias_ih_l0", "bias_hh_l0")
+
+    def __init__(self, lstm: nn.LSTM):
+        super().__init__()
+        assert lstm.bidirectional and lstm.num_layers == 1 and lstm.batch_first
+        self.fw = nn.LSTM(lstm.input_size, lstm.hidden_size, 1, batch_first=True)
+        self.bw = nn.LSTM(lstm.input_size, lstm.hidden_size, 1, batch_first=True)
+        self.fw.load_state_dict({n: getattr(lstm, n).detach().clone() for n in self._NAMES})
+        self.bw.load_state_dict(
+            {n: getattr(lstm, n + "_reverse").detach().clone() for n in self._NAMES}
+        )
+
+    def forward(self, x, valid):
+        steps = torch.arange(x.shape[1], device=x.device).to(x.dtype)
+        valid = valid.to(x.dtype)
+        # The valid steps reversed and the padding left in place: its own inverse.
+        order = torch.where(steps < valid, valid - 1 - steps, steps)
+        swap = (order.unsqueeze(1) == steps.unsqueeze(0)).to(x.dtype)
+        forward, _ = self.fw(x)
+        backward, _ = self.bw(swap @ x)
+        return torch.cat([forward, swap @ backward], dim=-1), None
+
+
+def run_lstm(lstm, x, valid):
+    """`lstm(x)`, restricted to the first `valid` steps when it is masked."""
+    if isinstance(lstm, MaskedBiLSTM):
+        return lstm(x, valid)
+    return lstm(x)
+
+
+def mask_lstms(model):
+    """Replace every bidirectional LSTM that sees padding with a MaskedBiLSTM."""
+    model.text_encoder.lstm = MaskedBiLSTM(model.text_encoder.lstm)
+    model.predictor.lstm = MaskedBiLSTM(model.predictor.lstm)
+    model.predictor.shared = MaskedBiLSTM(model.predictor.shared)
+    encoder = model.predictor.text_encoder
+    for i, block in enumerate(encoder.lstms):
+        if isinstance(block, nn.LSTM):
+            encoder.lstms[i] = MaskedBiLSTM(block)
+    return model
+
+
 class TextEncoder(nn.Module):
     def __init__(self, channels, kernel_size, depth, n_symbols, actv=nn.LeakyReLU(0.2), lstm_padding=None):
         super().__init__()
@@ -67,7 +121,7 @@ class TextEncoder(nn.Module):
             x = torch.nn.functional.pad(x, (0, 0, 0, pad_amount))
 
         # LSTM inference
-        x, _ = self.lstm(x)
+        x, _ = run_lstm(self.lstm, x, (~m).sum())
 
         # Reshaping back to the original size
         if self.lstm_padding is not None:
@@ -189,7 +243,7 @@ class DurationEncoder(nn.Module):
                     pad_amount = self.lstm_padding - original_seq_len
                     x = torch.nn.functional.pad(x, (0, 0, 0, pad_amount))
 
-                x, _ = block(x) # This seems to be a problem?
+                x, _ = run_lstm(block, x, (~masks).sum())
 
                 if self.lstm_padding is not None:
                     x = x[:, :original_seq_len, :]
