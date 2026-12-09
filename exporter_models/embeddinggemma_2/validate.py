@@ -1,4 +1,4 @@
-"""Generate fixtures, check loaded PTEs and export the smaller vision experiment."""
+"""Generate real-input fixtures and check loaded PTEs."""
 
 import argparse
 import json
@@ -65,7 +65,7 @@ def write_case(root, name, ids, mask, media, reference):
 
 
 @torch.inference_mode()
-def prepare(root, image_path, audio_path, video_path, vision_soft_tokens=140):
+def prepare(root, image_path, audio_path, video_path, vision_soft_tokens=70):
     root.mkdir(parents=True, exist_ok=True)
     processor = AutoProcessor.from_pretrained(SOURCE, revision=REVISION)
     model = load_model()
@@ -154,40 +154,37 @@ def check_metadata(program, methods):
                 raise AssertionError(f"{name} {label}: {actual} vs {expected}")
 
 
-def vision_variant(soft_tokens):
+def vision_variant(soft_tokens, backend):
     from exporter import registry
 
-    spec = registry.load("embeddinggemma_2", backend="xnnpack")
+    spec = registry.load("embeddinggemma_2", backend=backend)
     variant = spec.default_variant()
     vision = variant.methods["encode_vision"]
     for tensor in vision.inputs:
         tensor.shape[1] = soft_tokens * 9
     for tensor in vision.outputs:
         tensor.shape[1] = soft_tokens
-    return spec, variant
-
-
-def export_vision70(output_dir):
-    from exporter import registry
-    from exporter.pipeline import export_variant
-
-    spec, variant = vision_variant(70)
-    variant.file = "embeddinggemma_2_fp32_xnnpack_vision70.pte"
-    script = registry.export_script_path("embeddinggemma_2", "xnnpack")
-    export_variant(spec, variant, export_script=str(script), output_dir=str(output_dir))
+    return variant
 
 
 def load_programs(path, variant):
     from executorch.runtime import Runtime
 
-    groups = [(path, variant.methods)]
+    groups = [(path, variant.methods, variant.methods)]
     if path.is_dir():
-        groups = [
-            (path / filename, {name: variant.methods[name]})
-            for name, filename in variant.components.items()
-        ]
+        components = variant.components
+        if "encoders" in components:
+            groups = [
+                (path / components["backbone"], variant.methods, ("forward",)),
+                (path / components["encoders"], variant.methods, ("encode_vision", "encode_audio")),
+            ]
+        else:
+            groups = [
+                (path / filename, {name: variant.methods[name]}, (name,))
+                for name, filename in components.items()
+            ]
     programs = {}
-    for component, specs in groups:
+    for component, specs, routed_methods in groups:
         program = Runtime.get().load_program(str(component))
         expected = set(specs)
         if "forward" in specs:
@@ -196,9 +193,12 @@ def load_programs(path, variant):
             raise AssertionError(f"{component}: unexpected PTE methods {program.method_names}")
         if "forward" in specs:
             (schema,) = program.load_method("get_model_schema").execute(())
-            assert json.loads(schema) == json.loads(Path(__file__).with_name("schema.json").read_text())
+            expected_schema = json.loads(Path(__file__).with_name("schema.json").read_text())
+            for dim, spec in zip(expected_schema["forward"]["inputs"], specs["forward"].inputs):
+                dim["shape"][1]["range"]["max"] = spec.shape[1]
+            assert json.loads(schema) == expected_schema
         check_metadata(program, specs)
-        programs.update({name: program for name in specs})
+        programs.update({name: program for name in routed_methods})
     return programs
 
 
@@ -224,15 +224,15 @@ def run_fixture(path, programs, specs):
     return actual
 
 
-def check(pte, root, vision_soft_tokens=None, compare_pte=None):
+def check(pte, root, vision_soft_tokens=None, compare_pte=None, backend="xnnpack"):
     from exporter.spec import load_spec_file
 
-    if pte.is_dir():
+    if pte.is_dir() and backend == "xnnpack":
         variant = load_spec_file(Path(__file__).parent / "xnnpack" / "config.split.json").default_variant()
         if vision_soft_tokens not in (None, 70):
             raise ValueError("Split vision components use the 70-token budget")
     else:
-        _, variant = vision_variant(vision_soft_tokens or 140)
+        variant = vision_variant(vision_soft_tokens or 70, backend)
     programs = load_programs(pte, variant)
     baseline = load_programs(compare_pte, variant) if compare_pte else None
     print("PTE method schema, shapes and dtypes match", flush=True)
@@ -266,15 +266,12 @@ if __name__ == "__main__":
     verify = commands.add_parser("check")
     verify.add_argument("pte", type=Path)
     verify.add_argument("fixtures", type=Path)
-    build.add_argument("--vision-soft-tokens", type=int, choices=(70, 140), default=140)
+    build.add_argument("--vision-soft-tokens", type=int, choices=(70, 140), default=70)
     verify.add_argument("--vision-soft-tokens", type=int, choices=(70, 140))
     verify.add_argument("--compare-pte", type=Path)
-    experiment = commands.add_parser("export-vision70")
-    experiment.add_argument("output_dir", type=Path)
+    verify.add_argument("--backend", choices=("xnnpack", "coreml", "mlx"), default="xnnpack")
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.fixtures, args.image, args.audio, args.video, args.vision_soft_tokens)
-    elif args.command == "check":
-        check(args.pte, args.fixtures, args.vision_soft_tokens, args.compare_pte)
     else:
-        export_vision70(args.output_dir)
+        check(args.pte, args.fixtures, args.vision_soft_tokens, args.compare_pte, args.backend)

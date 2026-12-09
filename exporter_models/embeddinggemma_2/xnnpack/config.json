@@ -10,9 +10,9 @@
   "license": "apache-2.0",
   "variants": [
     {
-      "file": "embeddinggemma_2_fp32_xnnpack.pte",
-      "precision": "fp32",
-      "quantized": false,
+      "file": "embeddinggemma_2_8da4w_xnnpack.pte",
+      "precision": "8da4w",
+      "quantized": true,
       "default": true,
       "methods": {
         "forward": {
@@ -60,7 +60,7 @@
               "name": "pixel_values",
               "shape": [
                 1,
-                1260,
+                630,
                 768
               ],
               "dtype": "float32"
@@ -69,7 +69,7 @@
               "name": "position_ids",
               "shape": [
                 1,
-                1260,
+                630,
                 2
               ],
               "dtype": "int64"
@@ -80,7 +80,7 @@
               "name": "soft_tokens",
               "shape": [
                 1,
-                140,
+                70,
                 512
               ],
               "dtype": "float32"
@@ -89,7 +89,7 @@
               "name": "valid_tokens",
               "shape": [
                 1,
-                140
+                70
               ],
               "dtype": "int32"
             }
@@ -135,7 +135,9 @@
             }
           ]
         }
-      }
+      },
+      "quantize": "8da4w",
+      "embedding_quantize": "int8"
     }
   ]
 }

@@ -10,8 +10,8 @@
   "license": "apache-2.0",
   "variants": [
     {
-      "precision": "fp32",
-      "quantized": false,
+      "precision": "8da4w",
+      "quantized": true,
       "default": true,
       "methods": {
         "forward": {
@@ -136,10 +136,12 @@
         }
       },
       "components": {
-        "forward": "embeddinggemma_2_backbone_fp32_xnnpack.pte",
-        "encode_vision": "embeddinggemma_2_vision70_fp32_xnnpack.pte",
-        "encode_audio": "embeddinggemma_2_audio_fp32_xnnpack.pte"
-      }
+        "forward": "embeddinggemma_2_backbone_8da4w_xnnpack.pte",
+        "encode_vision": "embeddinggemma_2_vision70_8da4w_xnnpack.pte",
+        "encode_audio": "embeddinggemma_2_audio_8da4w_xnnpack.pte"
+      },
+      "quantize": "8da4w",
+      "embedding_quantize": "int8"
     }
   ]
 }

@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -180,6 +181,7 @@ bool benchmark(const Modules& modules, const std::string& root, const std::strin
   double first_ms = 0;
   float max_abs = 0;
   double min_cosine = 1;
+  bool finite = true;
   bool passed = true;
   for (int i = 0; i < 1 + warmups + iterations; ++i) {
     const auto started = Clock::now();
@@ -193,14 +195,18 @@ bool benchmark(const Modules& modules, const std::string& root, const std::strin
     double dot = 0, actual_norm = 0, reference_norm = 0;
     for (int j = 0; j < kEmbedding; ++j) {
       const float ref = fixture.expected[j];
+      finite = finite && std::isfinite(output[j]);
       const float abs = std::abs(output[j] - ref);
-      passed = passed && std::isfinite(output[j]) && abs <= tolerance * (1 + std::abs(ref));
+      passed = passed && abs <= tolerance * (1 + std::abs(ref));
       max_abs = std::max(max_abs, abs);
       dot += output[j] * double(ref);
       actual_norm += output[j] * double(output[j]);
       reference_norm += ref * double(ref);
     }
-    min_cosine = std::min(min_cosine, dot / std::sqrt(actual_norm * reference_norm));
+    const double cosine = dot / std::sqrt(actual_norm * reference_norm);
+    min_cosine = std::isfinite(cosine) ? std::min(min_cosine, cosine)
+                                      : std::numeric_limits<double>::quiet_NaN();
+    passed = passed && std::isfinite(cosine);
   }
   std::sort(timings.begin(), timings.end());
   const double median = (timings[(timings.size() - 1) / 2] + timings[timings.size() / 2]) / 2;
@@ -213,9 +219,9 @@ bool benchmark(const Modules& modules, const std::string& root, const std::strin
   const double peak_mib = usage.ru_maxrss / 1024.0;
 #endif
   std::printf("%s tokens=%zu stages=%zu first_ms=%.2f median_ms=%.2f p95_ms=%.2f "
-              "peak_rss_mib=%.1f max_abs=%.8g min_cosine=%.9f parity=%s\n",
+              "peak_rss_mib=%.1f max_abs=%.8g min_cosine=%.9f finite=%s parity=%s\n",
               name.c_str(), fixture.ids.size(), fixture.stages.size(), first_ms,
-              median, p95, peak_mib, max_abs, min_cosine, passed ? "pass" : "FAIL");
+              median, p95, peak_mib, max_abs, min_cosine, finite ? "yes" : "NO", passed ? "pass" : "FAIL");
   std::fflush(stdout);
   return passed;
 }
@@ -243,17 +249,26 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
     const auto started = Clock::now();
     const std::filesystem::path path(pte);
     const bool split = std::filesystem::is_directory(path);
-    auto backbone_path = split ? path / "embeddinggemma_2_backbone_fp32_xnnpack.pte" : path;
+    const auto coreml_media_path = path / "embeddinggemma_2_int8_coreml.pte";
+    const bool coreml_hybrid = split && std::filesystem::is_regular_file(coreml_media_path);
+    auto backbone_path = path;
+    if (split) {
+      backbone_path /= coreml_hybrid ? "embeddinggemma_2_8da4w_xnnpack.pte"
+                                     : "embeddinggemma_2_backbone_8da4w_xnnpack.pte";
+    }
     Module backbone(backbone_path.string(), Module::LoadMode::Mmap);
     std::unique_ptr<Module> vision;
     std::unique_ptr<Module> audio;
-    if (split) {
+    if (coreml_hybrid) {
+      vision = std::make_unique<Module>(coreml_media_path.string(), Module::LoadMode::Mmap);
+    } else if (split) {
       vision = std::make_unique<Module>(
-          (path / "embeddinggemma_2_vision70_fp32_xnnpack.pte").string(), Module::LoadMode::Mmap);
+          (path / "embeddinggemma_2_vision70_8da4w_xnnpack.pte").string(), Module::LoadMode::Mmap);
       audio = std::make_unique<Module>(
-          (path / "embeddinggemma_2_audio_fp32_xnnpack.pte").string(), Module::LoadMode::Mmap);
+          (path / "embeddinggemma_2_audio_8da4w_xnnpack.pte").string(), Module::LoadMode::Mmap);
     }
-    const Modules modules{backbone, vision ? *vision : backbone, audio ? *audio : backbone};
+    const Modules modules{backbone, vision ? *vision : backbone,
+                          coreml_hybrid ? *vision : (audio ? *audio : backbone)};
     executorch::runtime::BackendOptions<1> coreml_options;
     executorch::runtime::LoadBackendOptionsMap backend_options;
     if (const char* compute_unit = std::getenv("EMBEDDINGGEMMA_COREML_COMPUTE_UNIT")) {

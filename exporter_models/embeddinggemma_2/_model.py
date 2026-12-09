@@ -33,6 +33,14 @@ class Embed(nn.Module):
             model.config.audio_token_id,
         )
 
+    def mask(self, valid, like):
+        return additive_mask(valid, like)
+
+    def pool(self, hidden, attention_mask):
+        weights = attention_mask.unsqueeze(-1).to(hidden.dtype)
+        pooled = (hidden * weights).sum(dim=1) / weights.sum(dim=1).clamp(min=1)
+        return F.normalize(pooled, dim=-1)
+
     def forward(self, input_ids, attention_mask, media_embeddings):
         is_media = (input_ids == self.media_ids[0]) | (input_ids == self.media_ids[1])
         is_media = is_media | (input_ids == self.media_ids[2])
@@ -42,15 +50,13 @@ class Embed(nn.Module):
         valid = attention_mask[:, None, None, :].ne(0)
         local = (positions[:, None] - positions[None, :]).abs() <= self.language.config.sliding_window
         masks = {
-            "full_attention": additive_mask(valid, embeddings),
-            "sliding_attention": additive_mask(valid & local, embeddings),
+            "full_attention": self.mask(valid, embeddings),
+            "sliding_attention": self.mask(valid & local, embeddings),
         }
         hidden = self.language(
             inputs_embeds=embeddings, attention_mask=masks, position_ids=positions.unsqueeze(0)
         ).last_hidden_state
-        weights = attention_mask.unsqueeze(-1).to(hidden.dtype)
-        pooled = (hidden * weights).sum(dim=1) / weights.sum(dim=1).clamp(min=1)
-        return F.normalize(pooled, dim=-1)
+        return self.pool(hidden, attention_mask)
 
 
 class EncodeVision(nn.Module):
@@ -69,7 +75,9 @@ class EncodeVision(nn.Module):
         mask = additive_mask(~padding[:, None, None, :], hidden)
         for layer in vision.encoder.layers:
             hidden = layer(hidden, attention_mask=mask, position_embeddings=rotary, position_ids=position_ids)
+        return self.pool(hidden, position_ids, padding)
 
+    def pool(self, hidden, position_ids, padding):
         # Match upstream spatial pooling, retaining the padded output slots. A
         # comparison against all slot IDs replaces one_hot, and does not index
         # by a data-dependent mask inside the graph.
@@ -79,7 +87,7 @@ class EncodeVision(nn.Module):
         index = cells[..., 0] + (width // self.kernel) * cells[..., 1]
         weights = (index.unsqueeze(-1) == self.slots) & ~padding.unsqueeze(-1)
         pooled = weights.transpose(1, 2).to(hidden.dtype) @ hidden
-        pooled = pooled * (vision.pooler.root_hidden_size / self.kernel**2)
+        pooled = pooled * (self.vision.pooler.root_hidden_size / self.kernel**2)
         return self.project(pooled), weights.any(dim=1).to(torch.int32)
 
 
@@ -108,14 +116,15 @@ class EncodeAudio(nn.Module):
         audio = self.audio
         hidden, valid = audio.subsample_conv_projection(input_features, input_features_mask.ne(0))
         rotary = audio.rel_pos_enc(hidden)
-        valid_keys = valid.index_select(1, self.keys).reshape(1, self.allowed.shape[0], 1, self.allowed.shape[2])
+        valid_keys = valid.to(torch.int32).index_select(1, self.keys).ne(0)
+        valid_keys = valid_keys.reshape(1, self.allowed.shape[0], 1, self.allowed.shape[2])
         blocked_mask = ~(valid_keys & self.allowed).unsqueeze(1)
         for layer in audio.layers:
             hidden = layer(hidden, attention_mask=blocked_mask, position_embeddings=rotary)
         return self.project(audio.output_proj(hidden)), valid.to(torch.int32)
 
 
-def capture(variant):
+def capture(variant, prepare=None, *, backbone_encoder=Embed):
     model = load_model()
     methods = variant["methods"]
     vision_patches = methods["encode_vision"]["inputs"][0]["shape"][1]
@@ -123,11 +132,13 @@ def capture(variant):
     max_tokens = methods["forward"]["inputs"][0]["shape"][1]
     tokens = torch.export.Dim("tokens", min=2, max=max_tokens)
     wrappers = {
-        "forward": Embed(model),
+        "forward": backbone_encoder(model),
         "encode_vision": EncodeVision(model, vision_patches),
         "encode_audio": EncodeAudio(model, audio_frames),
     }
     for name, wrapper in wrappers.items():
+        if prepare is not None:
+            prepare(name, wrapper)
         inputs = []
         for spec in methods[name]["inputs"]:
             shape = list(spec["shape"])

@@ -1,10 +1,10 @@
-import importlib.util
 import sys
 from pathlib import Path
 
 
 def export(config: dict, out_dir: str) -> None:
     from executorch.backends.mlx import MLXPartitioner
+    from executorch.backends.mlx.llm.quantization import quantize_model_
     from executorch.backends.mlx.passes import get_default_passes
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.exir import EdgeCompileConfig, to_edge_transform_and_lower
@@ -13,17 +13,27 @@ def export(config: dict, out_dir: str) -> None:
 
     require_mlx_runtime_fork()
     model_dir = Path(__file__).resolve().parents[1]
-    spec = importlib.util.spec_from_file_location("_embeddinggemma_2_mlx_model", model_dir / "_model.py")
-    model = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = model
-    spec.loader.exec_module(model)
+    sys.path.insert(0, str(model_dir))
+    try:
+        from _model import capture, write_program
+        from _quant import quantize_8da4w
+    finally:
+        sys.path.pop(0)
+
     variant = config["variant"]
 
-    programs = dict(model.capture(variant))
-    # The MLX vision candidate diverges on real images and video frames.
-    # Retain the verified vision method and delegate the backbone and audio to MLX.
+    def prepare(method, wrapper):
+        if method == "encode_vision":
+            quantize_8da4w(method, wrapper)
+        else:
+            quantize_model_(
+                wrapper, qlinear_config="8w", qlinear_group_size=64,
+                qembedding_config="8w" if method == "forward" else None,
+                qembedding_group_size=64,
+            )
+
     edge = to_edge_transform_and_lower(
-        programs,
+        dict(capture(variant, prepare=prepare)),
         partitioner={
             "forward": [MLXPartitioner()],
             "encode_audio": [MLXPartitioner()],
@@ -33,4 +43,4 @@ def export(config: dict, out_dir: str) -> None:
         compile_config=EdgeCompileConfig(_check_ir_validity=False, _skip_dim_order=True),
         constant_methods={"get_model_schema": load_and_validate_schema(model_dir / "schema.json")},
     )
-    model.write_program(edge.to_executorch(), Path(out_dir) / variant["file"])
+    write_program(edge.to_executorch(), Path(out_dir) / variant["file"])
