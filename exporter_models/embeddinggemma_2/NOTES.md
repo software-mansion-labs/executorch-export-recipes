@@ -65,8 +65,8 @@ Pass a component directory for a split benchmark. For iOS, use `-G Xcode -DCMAKE
 
 The devices used the neighboring React Native ExecuTorch `main` at
 `6fc060c43a52be4fbfa238e1d71c4220bbee2a88` and its `v0.11.5-libs` binaries
-(ExecuTorch 1.6). Timings exclude preprocessing. The photo and video used the
-70-token vision budget. XNNPACK medians use four threads, one warmup, and five
+(ExecuTorch 1.6). Timings exclude preprocessing. Vision used a 70-token budget
+per image or frame. XNNPACK medians use four threads, one warmup, and five
 timed calls after the first invocation. The MLX and Core ML columns report the
 second call of a two-call run.
 
@@ -76,10 +76,12 @@ second call of a two-call run.
 | Code | 43.20 ms | 37.21 ms | 36.77 ms | 30.98 ms | 31.15 ms |
 | Photo | 1,257.32 ms | 751.06 ms | 468.15 ms | 709.19 ms | 405.89 ms |
 | Audio | 1,134.69 ms | 1,026.90 ms | 502.46 ms | 426.23 ms | 448.03 ms |
-| Three-frame video | 4,048.80 ms | 2,578.08 ms | 1,288.18 ms | 2,262.19 ms | 1,175.92 ms |
-| Mixed | 6,852.79 ms | 4,776.94 ms | 2,389.08 ms | 3,510.10 ms | 2,284.84 ms |
+| Mixed prompt | 6,852.79 ms | 4,776.94 ms | 2,389.08 ms | 3,510.10 ms | 2,284.84 ms |
 | 2 tokens | 9.75 ms | 14.06 ms | 10.57 ms | 14.53 ms | 14.72 ms |
 | 1,024 tokens | 3,023.42 ms | 2,715.92 ms | 1,953.28 ms | 744.47 ms | 773.86 ms |
+
+The mixed prompt combines text, a cat photo, four seconds of JFK speech, and
+three concert frames into one embedding.
 
 All five runs produced finite embeddings for all eight cases including the
 sequence bounds. XNNPACK's minimum cosine against the
