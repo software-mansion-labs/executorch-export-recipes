@@ -61,6 +61,8 @@ LD_PRELOAD=./libexecutorch.so LD_LIBRARY_PATH=. ./embedding_bench \
 
 Pass a component directory for a split benchmark. For iOS, use `-G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 '-DET_IOS_BACKENDS=Xnnpack;CoreML;MLX'`, sign the `embedding_bench` app, and place the model files and fixtures in its Documents directory. The iOS app accepts the model filename or component directory, warmup count, measured iteration count, tolerance, optional `--release-methods`, and optional fixture names.
 
+For fused files, pass `--eager-load-methods` after the tolerance and before fixture names on either platform to mirror React Native ExecuTorch's eager method initialization.
+
 ## Device measurements
 
 The devices used the neighboring React Native ExecuTorch `main` at
@@ -95,6 +97,21 @@ initialization. Text is the first inference in a fresh benchmark process.
 Photo and audio show the first call to each encoder with the backbone already
 initialized. Timings exclude app launch and preprocessing. Peak RSS is the
 benchmark process high-water mark over the fixture run.
+
+### Eager method loading
+
+The native benchmark mirrored `eagerLoadMethods: true` using RNE's ExecuTorch 1.6 binaries. Eager load includes opening the PTE and initializing all methods in a fresh process. First-call times are measured after loading. Both exclude app launch and preprocessing.
+
+| Fused artifact and device | Eager load | First text | First photo | First audio | Peak RSS at ready | Peak RSS during run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| XNNPACK 8da4w · Galaxy S20+ | 896.47 ms | 108.82 ms | 1,229.04 ms | 1,086.45 ms | 667.9 MiB | 835.1 MiB |
+| XNNPACK 8da4w · iPhone SE | 433.78 ms | 43.06 ms | 681.27 ms | 888.19 ms | 655.5 MiB | 826.4 MiB |
+| MLX + XNNPACK vision · iPhone SE | 1,186.22 ms | 3,731.39 ms | 896.62 ms | 2,054.10 ms | 208.0 MiB | 331.1 MiB |
+| MLX + Core ML vision · iPhone SE | 5,567.60 ms | 4,093.35 ms | 626.07 ms | 2,699.17 ms | 1,080.2 MiB | 1,087.5 MiB |
+
+The iPhone started nominal for XNNPACK and MLX + XNNPACK vision, and fair for MLX + Core ML vision. All four eager runs produced finite outputs and matched the corresponding lazy runs' reported cosine scores on all eight fixtures.
+
+### Output quality and artifact hashes
 
 All five runs produced finite embeddings for all eight cases including the
 sequence bounds. XNNPACK's minimum cosine against the

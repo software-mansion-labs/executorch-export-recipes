@@ -35,6 +35,16 @@ double elapsed(Clock::time_point start) {
   return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
+double peak_rss_mib() {
+  rusage usage{};
+  getrusage(RUSAGE_SELF, &usage);
+#ifdef __APPLE__
+  return usage.ru_maxrss / (1024.0 * 1024);
+#else
+  return usage.ru_maxrss / 1024.0;
+#endif
+}
+
 template <typename T>
 std::vector<T> read(const std::string& path) {
   std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -211,17 +221,10 @@ bool benchmark(const Modules& modules, const std::string& root, const std::strin
   std::sort(timings.begin(), timings.end());
   const double median = (timings[(timings.size() - 1) / 2] + timings[timings.size() / 2]) / 2;
   const double p95 = timings[static_cast<size_t>(std::ceil(0.95 * timings.size())) - 1];
-  rusage usage{};
-  getrusage(RUSAGE_SELF, &usage);
-#ifdef __APPLE__
-  const double peak_mib = usage.ru_maxrss / (1024.0 * 1024);
-#else
-  const double peak_mib = usage.ru_maxrss / 1024.0;
-#endif
   std::printf("%s tokens=%zu stages=%zu first_ms=%.2f median_ms=%.2f p95_ms=%.2f "
               "peak_rss_mib=%.1f max_abs=%.8g min_cosine=%.9f finite=%s parity=%s\n",
               name.c_str(), fixture.ids.size(), fixture.stages.size(), first_ms,
-              median, p95, peak_mib, max_abs, min_cosine, finite ? "yes" : "NO", passed ? "pass" : "FAIL");
+              median, p95, peak_rss_mib(), max_abs, min_cosine, finite ? "yes" : "NO", passed ? "pass" : "FAIL");
   std::fflush(stdout);
   return passed;
 }
@@ -229,15 +232,16 @@ bool benchmark(const Modules& modules, const std::string& root, const std::strin
 } // namespace
 
 int run_benchmarks(const char* pte, const char* fixtures, int warmups, int iterations,
-                   float tolerance, const std::vector<std::string>& cases, bool release_methods) {
+                   float tolerance, const std::vector<std::string>& cases, bool release_methods,
+                   bool eager_load_methods) {
   try {
     if (warmups < 0 || iterations < 1 || tolerance <= 0) {
       throw std::runtime_error("Invalid warmup, iteration count or tolerance");
     }
     auto* pool = executorch::extension::threadpool::get_threadpool();
     pool->_unsafe_reset_threadpool(4);
-    std::printf("threads=%zu warmups=%d iterations=%d atol=rtol=%.6g release_methods=%d\n",
-                pool->get_thread_count(), warmups, iterations, tolerance, release_methods);
+    std::printf("threads=%zu warmups=%d iterations=%d atol=rtol=%.6g release_methods=%d eager_load_methods=%d\n",
+                pool->get_thread_count(), warmups, iterations, tolerance, release_methods, eager_load_methods);
     for (size_t i = 0; i < executorch::runtime::get_num_registered_backends(); ++i) {
       auto name = executorch::runtime::get_backend_name(i);
       if (name.ok()) {
@@ -249,6 +253,9 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
     const auto started = Clock::now();
     const std::filesystem::path path(pte);
     const bool split = std::filesystem::is_directory(path);
+    if (split && eager_load_methods) {
+      throw std::runtime_error("--eager-load-methods requires one fused PTE");
+    }
     const auto coreml_media_path = path / "embeddinggemma_2_int8_coreml.pte";
     const bool coreml_hybrid = split && std::filesystem::is_regular_file(coreml_media_path);
     auto backbone_path = path;
@@ -282,6 +289,30 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
       throw std::runtime_error("Failed to load program");
     }
     std::printf("program_load_ms=%.2f\n", elapsed(started));
+    if (eager_load_methods) {
+      // Follow RNE's native load order, including reading the embedded schema.
+      auto names = backbone.method_names();
+      if (!names.ok()) {
+        throw std::runtime_error("Failed to enumerate program methods");
+      }
+      if (names->contains("get_model_schema")) {
+        execute(backbone, "get_model_schema", {});
+      }
+      for (const auto& name : *names) {
+        if (!backbone.method_meta(name).ok()) {
+          throw std::runtime_error("Failed to read method metadata for " + name);
+        }
+        if (name != "get_model_schema") {
+          const auto status = backbone.load_method(name);
+          if (status != Error::Ok) {
+            throw std::runtime_error("Failed to load " + name + " with ExecuTorch error " +
+                                     std::to_string(static_cast<int>(status)));
+          }
+        }
+      }
+      std::printf("eager_ready_ms=%.2f eager_ready_peak_rss_mib=%.1f\n",
+                  elapsed(started), peak_rss_mib());
+    }
     std::fflush(stdout);
     bool passed = true;
     for (const auto& name : cases) {
@@ -299,7 +330,7 @@ int run_benchmarks(const char* pte, const char* fixtures, int warmups, int itera
 
 int main(int argc, char** argv) {
   if (argc < 7) {
-    std::fprintf(stderr, "Usage: %s <backend.so> <model.pte|component-dir> <fixtures> <warmups> <runs> <atol> [--release-methods] [cases...]\n", argv[0]);
+    std::fprintf(stderr, "Usage: %s <backend.so> <model.pte|component-dir> <fixtures> <warmups> <runs> <atol> [--release-methods|--eager-load-methods] [cases...]\n", argv[0]);
     return 2;
   }
   void* backend = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
@@ -309,11 +340,12 @@ int main(int argc, char** argv) {
   }
   std::vector<std::string> cases{"text", "code", "image", "audio", "video", "mixed", "min", "max"};
   const bool release_methods = argc > 7 && std::string(argv[7]) == "--release-methods";
-  const int first_case = release_methods ? 8 : 7;
+  const bool eager_load_methods = argc > 7 && std::string(argv[7]) == "--eager-load-methods";
+  const int first_case = release_methods || eager_load_methods ? 8 : 7;
   if (argc > first_case) {
     cases.assign(argv + first_case, argv + argc);
   }
   return run_benchmarks(argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]),
-                        std::stof(argv[6]), cases, release_methods);
+                        std::stof(argv[6]), cases, release_methods, eager_load_methods);
 }
 #endif

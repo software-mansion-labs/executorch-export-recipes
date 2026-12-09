@@ -6,7 +6,7 @@
 #include <vector>
 
 int run_benchmarks(const char*, const char*, int, int, float,
-                   const std::vector<std::string>&, bool);
+                   const std::vector<std::string>&, bool, bool);
 
 @interface BenchmarkSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(strong, nonatomic) UIWindow* window;
@@ -33,7 +33,8 @@ int run_benchmarks(const char*, const char*, int, int, float,
             NSURL* fixtures = [docs URLByAppendingPathComponent:@"fixtures"];
             std::vector<std::string> cases{"text", "code", "image", "audio", "video", "mixed", "min", "max"};
             const bool releaseMethods = args.count > 5 && [args[5] isEqualToString:@"--release-methods"];
-            const NSUInteger firstCase = releaseMethods ? 6 : 5;
+            const bool eagerLoadMethods = args.count > 5 && [args[5] isEqualToString:@"--eager-load-methods"];
+            const NSUInteger firstCase = releaseMethods || eagerLoadMethods ? 6 : 5;
             if (args.count > firstCase) {
                 cases.clear();
                 for (NSUInteger i = firstCase; i < args.count; ++i) {
@@ -42,7 +43,8 @@ int run_benchmarks(const char*, const char*, int, int, float,
             }
             std::printf("thermal_state_start=%ld\n", (long)NSProcessInfo.processInfo.thermalState);
             const int result = run_benchmarks(pte.fileSystemRepresentation, fixtures.fileSystemRepresentation,
-                                             args[2].intValue, args[3].intValue, args[4].floatValue, cases, releaseMethods);
+                                             args[2].intValue, args[3].intValue, args[4].floatValue, cases,
+                                             releaseMethods, eagerLoadMethods);
             std::printf("thermal_state_end=%ld result=%d\n", (long)NSProcessInfo.processInfo.thermalState, result);
             std::fflush(stdout);
         }
