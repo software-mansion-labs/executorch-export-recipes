@@ -51,7 +51,7 @@ LD_PRELOAD=./libexecutorch.so LD_LIBRARY_PATH=. ./embedding_bench \
   fixtures 1 5 0.0001
 ```
 
-Pass a component directory for a split benchmark. For iOS, use `-G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0`, sign the `embedding_bench` app, and place the program and fixtures in its Documents directory. The iOS app accepts the model filename, warmup count, measured iteration count, tolerance, optional `--release-methods`, and optional fixture names.
+Pass a component directory for a split benchmark. For iOS, use `-G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 '-DET_IOS_BACKENDS=Xnnpack;CoreML;MLX'`, sign the `embedding_bench` app, and place the model files and fixtures in its Documents directory. The iOS app accepts the model filename or component directory, warmup count, measured iteration count, tolerance, optional `--release-methods`, and optional fixture names.
 
 ## Device measurements
 
@@ -96,12 +96,8 @@ from nominal to serious. The MLX hybrid stayed nominal.
 
 The Core ML package totals 1,433,773,876 bytes with its XNNPACK companion.
 
-## Vulkan experiment
-
-The fused Vulkan candidate failed lowering because the partition left
-`torchao::choose_qparams_affine` and `torchao::quantize_affine` without out
-variants. A vision-only Vulkan attention experiment with the XNNPACK
-backbone and audio encoder completed all eight Galaxy fixtures. Its second
-photo call took 2,373 ms and photo cosine against eager dropped to 0.659.
-Assigning the dynamic INT8 linears to XNNPACK first still produced a 690.8 MB
-vision-only file. The registered exports are the three device-tested packages above.
+The split XNNPACK package has a 213,484,160-byte backbone, a 149,179,008-byte
+vision encoder, and a 173,415,552-byte audio encoder. The standalone
+backbone's Galaxy medians were 30.59 ms for text and 41.80 ms for code.
+The split package produced finite embeddings with the same reported cosine
+as the fused package on all eight Galaxy fixtures.
