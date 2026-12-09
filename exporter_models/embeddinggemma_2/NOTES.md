@@ -83,16 +83,27 @@ second call of a two-call run.
 The mixed prompt combines text, a cat photo, four seconds of JFK speech, and
 three concert frames into one embedding.
 
+| Fused artifact and device | File size | Peak RSS | Program load | First text | First photo | First audio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| XNNPACK 8da4w · Galaxy S20+ | 536.1 MB | 834.8 MiB | 1.10 ms | 368.38 ms | 1,480.34 ms | 1,623.15 ms |
+| XNNPACK 8da4w · iPhone SE | 536.1 MB | 775.0 MiB | 0.37 ms | 160.97 ms | 826.37 ms | 1,237.39 ms |
+| MLX + XNNPACK vision · iPhone SE | 763.5 MB | 325.3 MiB | 0.85 ms | 4,822.75 ms | 1,387.61 ms | 2,410.57 ms |
+| MLX + Core ML vision · iPhone SE | 799.0 MB | 1,072.5 MiB | 0.77 ms | 4,724.72 ms | 5,165.37 ms | 2,502.54 ms |
+
+Program load measures opening the memory-mapped PTE before lazy method
+initialization. Text is the first inference in a fresh benchmark process.
+Photo and audio show the first call to each encoder with the backbone already
+initialized. Timings exclude app launch and preprocessing. Peak RSS is the
+benchmark process high-water mark over the fixture run.
+
 All five runs produced finite embeddings for all eight cases including the
 sequence bounds. XNNPACK's minimum cosine against the
 original eager reference was 0.96503, from the code fixture. Against the
 matching quantized eager model on Android, the minimum was 0.99718. A small
 held-out eager retrieval check preserved top-1 on six of six text queries
 against nine candidate documents. The Core ML and MLX hybrid minimum cosine
-was 0.96503 and 0.98650, respectively. Core ML's first photo and audio calls
-took 5,094 ms and 27,999 ms, respectively. The one-file Core ML + MLX
-variant's minimum cosine was 0.99975. Its first photo call took 5,165 ms
-and the run used 1,072.5 MiB peak RSS with nominal thermal state.
+was 0.96503 and 0.98650, respectively. The one-file Core ML + MLX
+variant's minimum cosine was 0.99975, and its thermal state stayed nominal.
 These compressed builds exceeded the strict FP32 elementwise tolerance.
 
 The Galaxy photo thread sweep at thermal status 1 measured 2,010 ms with two
