@@ -1,0 +1,31 @@
+# Per-model export environment for versormt_eu10 (XNNPACK).
+#   uv run --project exporter_models/versormt_eu10 exporter export versormt_eu10 --backend xnnpack --output-dir <dir>
+#
+# The source weights are the HF repo software-mansion/versorMT-EU10.
+# Every backend targets ExecuTorch 1.6 (react-native-executorch's 1.6 native libs). MLX needs the
+# software-mansion-labs executorch fork (`@ms/separate-backends-1.6.0`) and runs in a source-built
+# env instead (see skills/backends/vulkan, "Environment"; NOTES.md).
+[project]
+name = "exporter-model-versormt-eu10"
+version = "0"
+requires-python = "==3.11.*"  # executorch 1.6.0 ships cp311+ wheels only
+dependencies = [
+    "exporter",
+    "torch==2.15.0",
+    "executorch==1.6.0",
+    "torchao==0.18.0",
+    "huggingface-hub",
+    "safetensors==0.8.0",
+    "sentencepiece==0.2.1",
+    "protobuf",
+    "tokenizers",
+    "sacrebleu==2.5.1",
+]
+
+[tool.uv]
+# Exports run only on this macOS arm64 host; limit resolution to it so the
+# torch +cpu-vs-plain platform split can't fail the lock.
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+exporter = { path = "../..", editable = true }

@@ -1,0 +1,178 @@
+{
+  "$schema": "https://huggingface.co/software-mansion/react-native-executorch-spec/resolve/main/config.schema.json",
+  "model": "versormt_eu10",
+  "family": "versormt",
+  "capabilities": [
+    "translation"
+  ],
+  "backend": "xnnpack",
+  "license": "software-mansion-ai-license",
+  "tokenizer": "../tokenizer.json",
+  "variants": [
+    {
+      "file": "versormt_eu10_xnnpack_int8.pte",
+      "precision": "int8",
+      "quantized": true,
+      "quantize": "8da8w-pc",
+      "default": true,
+      "methods": {
+        "encode": {
+          "inputs": [
+            {
+              "shape": [
+                1,
+                512
+              ],
+              "dtype": "int64"
+            },
+            {
+              "shape": [
+                1,
+                512
+              ],
+              "dtype": "int64"
+            },
+            {
+              "shape": [
+                2
+              ],
+              "dtype": "int64"
+            }
+          ],
+          "outputs": [
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            }
+          ]
+        },
+        "decode": {
+          "inputs": [
+            {
+              "shape": [
+                1,
+                1
+              ],
+              "dtype": "int64"
+            },
+            {
+              "shape": [
+                1
+              ],
+              "dtype": "int64"
+            },
+            {
+              "shape": [
+                1,
+                512
+              ],
+              "dtype": "int64"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            },
+            {
+              "shape": [
+                8,
+                512,
+                64
+              ],
+              "dtype": "float32"
+            }
+          ],
+          "outputs": [
+            {
+              "shape": [
+                1,
+                1,
+                100000
+              ],
+              "dtype": "float32"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
