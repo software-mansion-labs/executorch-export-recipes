@@ -21,7 +21,15 @@ Export MLX in the source-built ExecuTorch fork using the serialization format su
 ```sh
 PYTHONPATH=src python -m exporter.cli export embeddinggemma_2 \
   --backend mlx --output-dir exports/embeddinggemma_2/mlx
+PYTHONPATH=src python -m exporter.cli export embeddinggemma_2 \
+  --backend mlx --variant int8_coreml_vision \
+  --output-dir exports/embeddinggemma_2/mlx-coreml
 ```
+
+The `int8_coreml_vision` variant puts all three methods in one PTE with
+Core ML FP16 compute and INT8 weights for `encode_vision`, and group-64
+INT8 MLX weights for `encode_audio` and `forward`. Load the file once on an
+iOS runtime that registers both delegates and invoke the same methods.
 
 ## Runtime contract
 
@@ -62,25 +70,27 @@ The devices used the neighboring React Native ExecuTorch `main` at
 timed calls after the first invocation. The MLX and Core ML columns report the
 second call of a two-call run.
 
-| Fixture | Galaxy S20+ XNNPACK | iPhone SE XNNPACK | iPhone SE Core ML + XNNPACK | iPhone SE MLX + XNNPACK |
-| --- | ---: | ---: | ---: | ---: |
-| Text | 32.19 ms | 28.60 ms | 29.70 ms | 63.73 ms |
-| Code | 43.20 ms | 37.21 ms | 36.77 ms | 30.98 ms |
-| Photo | 1,257.32 ms | 751.06 ms | 468.15 ms | 709.19 ms |
-| Audio | 1,134.69 ms | 1,026.90 ms | 502.46 ms | 426.23 ms |
-| Three-frame video | 4,048.80 ms | 2,578.08 ms | 1,288.18 ms | 2,262.19 ms |
-| Mixed | 6,852.79 ms | 4,776.94 ms | 2,389.08 ms | 3,510.10 ms |
-| 2 tokens | 9.75 ms | 14.06 ms | 10.57 ms | 14.53 ms |
-| 1,024 tokens | 3,023.42 ms | 2,715.92 ms | 1,953.28 ms | 744.47 ms |
+| Fixture | Galaxy S20+ XNNPACK | iPhone SE XNNPACK | iPhone SE Core ML + XNNPACK | iPhone SE MLX + XNNPACK | iPhone SE Core ML vision + MLX |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Text | 32.19 ms | 28.60 ms | 29.70 ms | 63.73 ms | 47.12 ms |
+| Code | 43.20 ms | 37.21 ms | 36.77 ms | 30.98 ms | 31.15 ms |
+| Photo | 1,257.32 ms | 751.06 ms | 468.15 ms | 709.19 ms | 405.89 ms |
+| Audio | 1,134.69 ms | 1,026.90 ms | 502.46 ms | 426.23 ms | 448.03 ms |
+| Three-frame video | 4,048.80 ms | 2,578.08 ms | 1,288.18 ms | 2,262.19 ms | 1,175.92 ms |
+| Mixed | 6,852.79 ms | 4,776.94 ms | 2,389.08 ms | 3,510.10 ms | 2,284.84 ms |
+| 2 tokens | 9.75 ms | 14.06 ms | 10.57 ms | 14.53 ms | 14.72 ms |
+| 1,024 tokens | 3,023.42 ms | 2,715.92 ms | 1,953.28 ms | 744.47 ms | 773.86 ms |
 
-All four runs produced finite embeddings for all eight cases including the
+All five runs produced finite embeddings for all eight cases including the
 sequence bounds. XNNPACK's minimum cosine against the
 original eager reference was 0.96503, from the code fixture. Against the
 matching quantized eager model on Android, the minimum was 0.99718. A small
 held-out eager retrieval check preserved top-1 on six of six text queries
 against nine candidate documents. The Core ML and MLX hybrid minimum cosine
 was 0.96503 and 0.98650, respectively. Core ML's first photo and audio calls
-took 5,094 ms and 27,999 ms, respectively.
+took 5,094 ms and 27,999 ms, respectively. The one-file Core ML + MLX
+variant's minimum cosine was 0.99975. Its first photo call took 5,165 ms
+and the run used 1,072.5 MiB peak RSS with nominal thermal state.
 These compressed builds exceeded the strict FP32 elementwise tolerance.
 
 The Galaxy photo thread sweep at thermal status 1 measured 2,010 ms with two
@@ -93,6 +103,7 @@ from nominal to serious. The MLX hybrid stayed nominal.
 | XNNPACK 8da4w | 536,077,312 | `e2a8cf57dede8171b76201fc099620cf39e0d8ddd3a032046edbfd6a741c4bee` |
 | MLX INT8 backbone/audio with 8da4w XNNPACK vision | 763,507,200 | `2fbf98938a0018e8353a64d90803aba27dc9fdf654fec0f35a0e15a18fd9fec6` |
 | Core ML INT8 media file | 897,696,564 | `79c70749eca685bf1815a5973a39577fc524dd4849000a4e0da2af63a8056210` |
+| Core ML INT8 vision with MLX INT8 backbone/audio | 798,981,504 | `0bdac03079f8f98f5c1023894981908d1663a0591d286054b9295b8303ec9517` |
 
 The Core ML package totals 1,433,773,876 bytes with its XNNPACK companion.
 

@@ -15,29 +15,32 @@ def export(config: dict, out_dir: str) -> None:
     model_dir = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(model_dir))
     try:
+        from _coreml import int8_partitioner
         from _model import capture, write_program
         from _quant import quantize_8da4w
     finally:
         sys.path.pop(0)
 
     variant = config["variant"]
+    coreml_vision = variant["precision"] == "int8_coreml_vision"
 
     def prepare(method, wrapper):
         if method == "encode_vision":
-            quantize_8da4w(method, wrapper)
-        else:
-            quantize_model_(
-                wrapper, qlinear_config="8w", qlinear_group_size=64,
-                qembedding_config="8w" if method == "forward" else None,
-                qembedding_group_size=64,
-            )
+            if not coreml_vision:
+                quantize_8da4w(method, wrapper)
+            return
+        quantize_model_(
+            wrapper, qlinear_config="8w", qlinear_group_size=64,
+            qembedding_config="8w" if method == "forward" else None,
+            qembedding_group_size=64,
+        )
 
     edge = to_edge_transform_and_lower(
         dict(capture(variant, prepare=prepare)),
         partitioner={
             "forward": [MLXPartitioner()],
             "encode_audio": [MLXPartitioner()],
-            "encode_vision": [XnnpackPartitioner()],
+            "encode_vision": [int8_partitioner() if coreml_vision else XnnpackPartitioner()],
         },
         transform_passes={"forward": get_default_passes(), "encode_audio": get_default_passes()},
         compile_config=EdgeCompileConfig(_check_ir_validity=False, _skip_dim_order=True),
