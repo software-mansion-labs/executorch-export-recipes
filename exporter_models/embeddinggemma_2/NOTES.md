@@ -154,3 +154,22 @@ vision encoder, and a 173,415,552-byte audio encoder. The standalone
 backbone's Galaxy medians were 30.59 ms for text and 41.80 ms for code.
 The split package produced finite embeddings with the same reported cosine
 as the fused package on all eight Galaxy fixtures.
+
+## Verification with preprocessing methods
+
+| Fused artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| XNNPACK 8da4w | 536,891,904 | `1061df379b0abb64d0268fe3d460f4ed6db6dce41fa93567f151f4e5db29060b` |
+| MLX + XNNPACK vision | 764,318,724 | `d336131453c8693a551e34ab51741f0996fbf1fa5dde1f7f0f36cd3b8a0e6cf1` |
+| MLX + Core ML vision | 799,793,028 | `21b2a95196901af7200d8020bcc78568ef4ff62e2d8d7b6ce55299119204e0b6` |
+
+The Galaxy S20+ reproduced the reference vision patches, patch coordinates,
+and audio mask exactly with the full XNNPACK file. The maximum log-mel
+absolute difference was 0.00515. The encoder benchmarks preserved the
+previous reported cosine scores on all eight fixtures.
+
+Both Apple files ran in the React Native Release app on iPhone SE
+(3rd generation). Minimum cosine against Transformers across text, photo,
+audio, and a text + photo + audio prompt was 0.98666 for XNNPACK vision and
+0.99638 for Core ML vision. The RNE pipeline uses the shared image
+preprocessor directly.
