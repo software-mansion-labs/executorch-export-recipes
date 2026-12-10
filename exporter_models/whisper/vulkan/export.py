@@ -253,10 +253,8 @@ def export(config: dict, out_dir: str) -> str:
             decoder.embed_positions.weight
         )
 
-    # The power spectrum and mel matmul land in an fp16 Vulkan partition (force_fp16 in
-    # every variant), where quiet audio underflows, so scale to unit peak first.
     preprocessor = preprocessor_mod.ProcessorTorchModule(
-        AutoProcessor.from_pretrained(f"openai/whisper-{size}"), normalize_peak=True
+        AutoProcessor.from_pretrained(f"openai/whisper-{size}")
     ).eval()
 
     encoder_wrapper = _EncoderWrapper(
@@ -325,10 +323,13 @@ def export(config: dict, out_dir: str) -> str:
     )
 
     fp16 = {"force_fp16": True}
+    # The log-mel stays off the GPU, in fp32 as on XNNPACK: in fp16 the power spectrum
+    # of quiet audio underflows.
+    vulkan = VulkanPartitioner(compile_options=fp16, nn_module_blocklist={"ProcessorTorchModule"})
     executorch_program = to_edge_transform_and_lower(
         {"encode": exported_encode, "decode": exported_decode},
         partitioner={
-            "encode": [VulkanPartitioner(compile_options=fp16), XnnpackPartitioner()],
+            "encode": [vulkan, XnnpackPartitioner()],
             "decode": [XnnpackPartitioner()],
         },
         compile_config=EdgeCompileConfig(
