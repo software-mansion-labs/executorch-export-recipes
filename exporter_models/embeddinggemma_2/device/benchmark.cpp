@@ -72,6 +72,7 @@ std::vector<EValue> execute(Module& module, const std::string& method,
 
 struct Stage {
   std::string method;
+  std::string preprocess;
   int64_t placeholder;
   TensorPtr input;
   TensorPtr positions;
@@ -102,9 +103,26 @@ Fixture load_fixture(const std::string& path) {
   std::string kind;
   while (file >> kind) {
     const auto prefix = path + "/" + std::to_string(fixture.stages.size());
+    if (std::filesystem::is_regular_file(prefix + ".raw.0")) {
+      auto input = read<float>(prefix + ".raw.0");
+      auto size = read<int32_t>(prefix + ".raw.1");
+      if (kind == "audio" && input.size() == 179360 && size.size() == 1) {
+        fixture.stages.push_back({"encode_audio", "preprocess_audio", 258881,
+            make_tensor_ptr({1, 179360}, std::move(input)),
+            make_tensor_ptr({1}, std::move(size))});
+      } else if (kind == "image" && input.size() == 483840 && size.size() == 2) {
+        fixture.stages.push_back({"encode_vision", "preprocess_vision", 258880,
+            make_tensor_ptr({1, 483840}, std::move(input)),
+            make_tensor_ptr({2}, std::move(size))});
+      } else {
+        throw std::runtime_error("Invalid raw preprocessing inputs for " + prefix);
+      }
+      continue;
+    }
+
     auto data = read<float>(prefix + ".0");
     if (kind == "audio") {
-      fixture.stages.push_back({"encode_audio", 258881,
+      fixture.stages.push_back({"encode_audio", "", 258881,
           make_tensor_ptr({1, 1120, 128}, std::move(data)),
           make_tensor_ptr({1, 1120}, read<int32_t>(prefix + ".1"))});
     } else if (kind == "image" || kind == "video") {
@@ -115,7 +133,7 @@ Fixture load_fixture(const std::string& path) {
         throw std::runtime_error("Invalid vision tensor sizes for " + prefix);
       }
       const int patch_count = static_cast<int>(patches);
-      fixture.stages.push_back({"encode_vision", kind == "image" ? 258880 : 258884,
+      fixture.stages.push_back({"encode_vision", "", kind == "image" ? 258880 : 258884,
           make_tensor_ptr({1, patch_count, 768}, std::move(data)),
           make_tensor_ptr({1, patch_count, 2}, std::move(positions))});
     } else {
@@ -125,8 +143,7 @@ Fixture load_fixture(const std::string& path) {
   return fixture;
 }
 
-// Execute every media encoder, assemble the prompt, then run the shared backbone.
-// Do this on every iteration so video latency includes each sampled frame.
+// Run preprocessing and media encoders before assembling the backbone inputs.
 std::array<float, kEmbedding> run_case(const Modules& modules, Fixture& fixture, bool release_methods) {
   const int length = static_cast<int>(fixture.ids.size());
   std::vector<float> media(length * kHidden);
@@ -140,7 +157,15 @@ std::array<float, kEmbedding> run_case(const Modules& modules, Fixture& fixture,
     }
     last_method = stage.method;
     last_module = &module;
-    auto output = execute(module, stage.method, {*stage.input, *stage.positions});
+    std::vector<EValue> inputs{*stage.input, *stage.positions};
+    if (!stage.preprocess.empty()) {
+      inputs = execute(module, stage.preprocess, inputs);
+    }
+    auto output = execute(module, stage.method, inputs);
+    if (release_methods && !stage.preprocess.empty()) {
+      inputs.clear();
+      module.unload_method(stage.preprocess);
+    }
     const auto& tokens = output.at(0).toTensor();
     const auto& valid = output.at(1).toTensor();
     const auto* features = tokens.const_data_ptr<float>();
@@ -338,7 +363,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "Cannot load backend: %s\n", dlerror());
     return 2;
   }
-  std::vector<std::string> cases{"text", "code", "image", "audio", "video", "mixed", "min", "max"};
+  std::vector<std::string> cases{"text", "code", "image", "audio", "mixed", "min", "max"};
   const bool release_methods = argc > 7 && std::string(argv[7]) == "--release-methods";
   const bool eager_load_methods = argc > 7 && std::string(argv[7]) == "--eager-load-methods";
   const int first_case = release_methods || eager_load_methods ? 8 : 7;

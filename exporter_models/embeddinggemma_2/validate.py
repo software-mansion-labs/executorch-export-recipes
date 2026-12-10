@@ -51,7 +51,22 @@ def fill_media(target, ids, kind, encoded):
     target[index] = tokens
 
 
-def write_case(root, name, ids, mask, media, reference):
+def pack_vision_input(patches, positions):
+    width, height = ((positions.amax(dim=1) + 1) * 16).flatten().tolist()
+    patch_rows, patch_cols = height // 16, width // 16
+    valid_patches = patches[:, :patch_rows * patch_cols]
+    rgb = valid_patches.reshape(1, patch_rows, patch_cols, 16, 16, 3)
+    packed = rgb.permute(0, 5, 1, 3, 2, 4).flatten()
+    pixels = F.pad(packed, (0, 483840 - packed.numel())).unsqueeze(0)
+    return pixels, torch.tensor([height, width], dtype=torch.int32)
+
+
+def pack_audio_input(samples):
+    pcm = F.pad(samples, (0, 179360 - samples.numel())).unsqueeze(0)
+    return pcm, torch.tensor([samples.numel()], dtype=torch.int32)
+
+
+def write_case(root, name, ids, mask, media, reference, *, raw_audio=None):
     path = root / name
     path.mkdir(parents=True, exist_ok=True)
     ids.numpy().tofile(path / "ids")
@@ -62,10 +77,16 @@ def write_case(root, name, ids, mask, media, reference):
             print(kind, file=manifest)
             for j, tensor in enumerate(inputs):
                 tensor.numpy().tofile(path / f"{i}.{j}")
+            if raw_audio is not None and kind != "video":
+                raw = pack_audio_input(raw_audio) if kind == "audio" else pack_vision_input(*inputs)
+                for j, tensor in enumerate(raw):
+                    tensor.numpy().tofile(path / f"{i}.raw.{j}")
 
 
 @torch.inference_mode()
-def prepare(root, image_path, audio_path, video_path, vision_soft_tokens=70):
+def prepare(root, image_path, audio_path, video_path=None, vision_soft_tokens=70, *, raw_media=False):
+    if raw_media and vision_soft_tokens != 70:
+        raise ValueError("Raw media fixtures require the 70-token vision budget")
     root.mkdir(parents=True, exist_ok=True)
     processor = AutoProcessor.from_pretrained(SOURCE, revision=REVISION)
     model = load_model()
@@ -75,18 +96,19 @@ def prepare(root, image_path, audio_path, video_path, vision_soft_tokens=70):
     audio = EncodeAudio(model, 1120)
     image = Image.open(image_path).convert("RGB")
     wave = audio_clip(audio_path)
-    frames = video_frames(video_path)
+    raw_audio = torch.from_numpy(wave) if raw_media else None
     cases = {
         "text": {"text": "title: _ | text: A cat curled up asleep on a chair."},
         "code": {"text": "title: _ | text: def median(xs): return sorted(xs)[len(xs) // 2]"},
         "image": {"images": image},
         "audio": {"audio": wave},
-        "video": {"videos": [frames]},
         "mixed": {
-            "text": "title: _ | text: <|image|> Speech <|audio|> Footage <|video|>",
-            "images": image, "audio": wave, "videos": [frames],
+            "text": "title: _ | text: <|image|> Speech <|audio|>",
+            "images": image, "audio": wave,
         },
     }
+    if video_path is not None:
+        cases["video"] = {"videos": [video_frames(video_path)]}
     for name, inputs in cases.items():
         batch = processor(
             **inputs, return_tensors="pt",
@@ -120,7 +142,7 @@ def prepare(root, image_path, audio_path, video_path, vision_soft_tokens=70):
             fill_media(aligned, ids, "audio", [audio(*tensors)])
             media.append(("audio", tensors))
         assert_close(f"{name} adapter vs eager", embed(ids, mask, aligned), reference)
-        write_case(root, name, ids, mask, media, reference)
+        write_case(root, name, ids, mask, media, reference, raw_audio=raw_audio)
 
     # Exercise short sequences, padding, the sliding window and the upper bound.
     for name, size in (("min", 2), ("max", 1024)):
@@ -147,21 +169,13 @@ def check_frontends(pte, fixtures, audio_path):
     image = fixtures / "image"
     patches = read(image / "0.0", "<f4", (1, 630, 768))
     positions = read(image / "0.1", "<i8", (1, 630, 2))
-    width, height = ((positions.amax(dim=1) + 1) * 16).flatten().tolist()
-    patch_rows, patch_cols = height // 16, width // 16
-    valid_patches = patches[:, :patch_rows * patch_cols]
-    rgb = valid_patches.reshape(1, patch_rows, patch_cols, 16, 16, 3)
-    packed = rgb.permute(0, 5, 1, 3, 2, 4).flatten()
-    pixels = F.pad(packed, (0, 483840 - packed.numel())).unsqueeze(0)
-    size = torch.tensor([height, width], dtype=torch.int32)
+    pixels, size = pack_vision_input(patches, positions)
     actual_patches, actual_positions = program.load_method("preprocess_vision").execute((pixels, size))
     torch.testing.assert_close(actual_patches, patches, atol=0, rtol=0)
     torch.testing.assert_close(actual_positions, positions, atol=0, rtol=0)
     print("Vision patches and positions match exactly", flush=True)
 
-    samples = torch.from_numpy(audio_clip(audio_path))
-    pcm = F.pad(samples, (0, 179360 - samples.numel())).unsqueeze(0)
-    count = torch.tensor([samples.numel()], dtype=torch.int32)
+    pcm, count = pack_audio_input(torch.from_numpy(audio_clip(audio_path)))
     actual_mel, actual_mask = program.load_method("preprocess_audio").execute((pcm, count))
     audio = fixtures / "audio"
     expected_mel = read(audio / "0.0", "<f4", (1, 1120, 128))
@@ -296,7 +310,8 @@ if __name__ == "__main__":
     build.add_argument("fixtures", type=Path)
     build.add_argument("image", type=Path)
     build.add_argument("audio", type=Path)
-    build.add_argument("video", type=Path)
+    build.add_argument("video", type=Path, nargs="?")
+    build.add_argument("--raw-media", action="store_true", help="Include inputs for the fused preprocessing methods")
     verify = commands.add_parser("check")
     verify.add_argument("pte", type=Path)
     verify.add_argument("fixtures", type=Path)
@@ -310,7 +325,8 @@ if __name__ == "__main__":
     verify.add_argument("--backend", choices=("xnnpack", "coreml", "mlx"), default="xnnpack")
     args = parser.parse_args()
     if args.command == "prepare":
-        prepare(args.fixtures, args.image, args.audio, args.video, args.vision_soft_tokens)
+        prepare(args.fixtures, args.image, args.audio, args.video, args.vision_soft_tokens,
+                raw_media=args.raw_media)
     elif args.command == "check-frontends":
         check_frontends(args.pte, args.fixtures, args.audio)
     else:

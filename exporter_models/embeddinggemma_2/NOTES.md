@@ -50,12 +50,12 @@ The RNE task uses its existing image preprocessor for these steps.
 
 ## Verification
 
-The fixtures use a [cat photo](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/pipeline-cat-chonk.jpeg), [JFK speech](https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav), and [concert video](https://huggingface.co/datasets/merve/vlm_test_images/resolve/main/concert.mp4). The generator uses four seconds of speech and three video frames sampled at 1 fps. It records eager embeddings from the checkpoint and verifies the export wrappers on those inputs. The other cases include text, code, a mixed prompt, and the two backbone sequence bounds.
+The benchmark fixtures use a [cat photo](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/pipeline-cat-chonk.jpeg) and four seconds of [JFK speech](https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav). The generator records eager embeddings from the checkpoint and verifies the export wrappers on those inputs. The other cases include text, code, a mixed prompt, and the two backbone sequence bounds.
 
 ```sh
 model=exporter_models/embeddinggemma_2
 uv run --project "$model" python "$model/validate.py" prepare \
-  exports/embeddinggemma_2/fixtures cat.jpg jfk.wav concert.mp4
+  exports/embeddinggemma_2/fixtures cat.jpg jfk.wav --raw-media
 uv run --project "$model" python "$model/validate.py" check-frontends \
   exports/embeddinggemma_2/xnnpack/embeddinggemma_2_8da4w_xnnpack_preprocess.pte \
   exports/embeddinggemma_2/fixtures jfk.wav
@@ -73,87 +73,45 @@ Pass a component directory for a split benchmark. For iOS, use `-G Xcode -DCMAKE
 
 For fused files, pass `--eager-load-methods` after the tolerance and before fixture names on either platform to mirror React Native ExecuTorch's eager method initialization.
 
-## Device measurements
+## Benchmarks with fused preprocessing
 
-These inference measurements used the original encoder-input fixtures.
+Galaxy S20+ and iPhone SE (3rd gen), using the React Native ExecuTorch main branch’s ExecuTorch 1.6 binaries. Timings include the PTE preprocessing methods, media encoders, prompt assembly, and backbone. Fixtures supply decoded, resized and normalized pixels and decoded mono PCM. App launch and tokenization are excluded.
 
-The devices used the neighboring React Native ExecuTorch `main` at
-`6fc060c43a52be4fbfa238e1d71c4220bbee2a88` and its `v0.11.5-libs` binaries
-(ExecuTorch 1.6). Timings exclude preprocessing. Vision used a 70-token budget
-per image or frame. XNNPACK medians use four threads, one warmup, and five
-timed calls after the first invocation. The MLX and Core ML columns report the
-second call of a two-call run.
+The mixed fixture contains text, a cat photo, and four seconds of JFK speech. Warm results are medians of five calls after the first invocation and one warmup, with four threads.
 
-| Fixture | Galaxy S20+ XNNPACK | iPhone SE XNNPACK | iPhone SE Core ML + XNNPACK | iPhone SE MLX + XNNPACK | iPhone SE Core ML vision + MLX |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Text | 32.19 ms | 28.60 ms | 29.70 ms | 63.73 ms | 47.12 ms |
-| Code | 43.20 ms | 37.21 ms | 36.77 ms | 30.98 ms | 31.15 ms |
-| Photo | 1,257.32 ms | 751.06 ms | 468.15 ms | 709.19 ms | 405.89 ms |
-| Audio | 1,134.69 ms | 1,026.90 ms | 502.46 ms | 426.23 ms | 448.03 ms |
-| Mixed prompt | 6,852.79 ms | 4,776.94 ms | 2,389.08 ms | 3,510.10 ms | 2,284.84 ms |
-| 2 tokens | 9.75 ms | 14.06 ms | 10.57 ms | 14.53 ms | 14.72 ms |
-| 1,024 tokens | 3,023.42 ms | 2,715.92 ms | 1,953.28 ms | 744.47 ms | 773.86 ms |
+| Fixture | Galaxy S20+ XNNPACK 8da4w | iPhone SE XNNPACK 8da4w | iPhone SE MLX + XNNPACK vision | iPhone SE MLX + Core ML vision |
+| --- | ---: | ---: | ---: | ---: |
+| Text | 34.77 ms | 28.74 ms | 28.31 ms | 28.24 ms |
+| Code | 46.15 ms | 36.66 ms | 31.00 ms | 31.11 ms |
+| Photo | 1,308.50 ms | 723.21 ms | 769.10 ms | 419.57 ms |
+| Audio | 1,135.04 ms | 974.63 ms | 531.53 ms | 512.72 ms |
+| Text + photo + audio | 2,493.16 ms | 1,878.42 ms | 1,210.62 ms | 884.89 ms |
+| 2 tokens | 9.51 ms | 9.66 ms | 14.62 ms | 15.07 ms |
+| 1,024 tokens | 2,965.48 ms | 1,871.16 ms | 783.30 ms | 806.84 ms |
 
-The mixed prompt combines text, a cat photo, four seconds of JFK speech, and
-three concert frames into one embedding.
+### Lazy startup and peak memory
 
-| Fused artifact and device | File size | Peak RSS | Program load | First text | First photo | First audio |
+| Fused artifact | File size | Peak RSS | Program load | First text | First photo | First audio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| XNNPACK 8da4w · Galaxy S20+ | 536.1 MB | 834.8 MiB | 1.10 ms | 368.38 ms | 1,480.34 ms | 1,623.15 ms |
-| XNNPACK 8da4w · iPhone SE | 536.1 MB | 775.0 MiB | 0.37 ms | 160.97 ms | 826.37 ms | 1,237.39 ms |
-| MLX + XNNPACK vision · iPhone SE | 763.5 MB | 325.3 MiB | 0.85 ms | 4,822.75 ms | 1,387.61 ms | 2,410.57 ms |
-| MLX + Core ML vision · iPhone SE | 799.0 MB | 1,072.5 MiB | 0.77 ms | 4,724.72 ms | 5,165.37 ms | 2,502.54 ms |
+| Galaxy S20+ XNNPACK 8da4w | 536.9 MB | 850.0 MiB | 1.82 ms | 369.90 ms | 1,553.24 ms | 1,696.06 ms |
+| iPhone SE XNNPACK 8da4w | 536.9 MB | 820.8 MiB | 1.16 ms | 157.68 ms | 809.64 ms | 1,193.68 ms |
+| iPhone SE MLX + XNNPACK vision | 764.3 MB | 355.7 MiB | 0.25 ms | 4,751.15 ms | 1,049.11 ms | 2,829.96 ms |
+| iPhone SE MLX + Core ML vision | 799.8 MB | 1,074.4 MiB | 0.31 ms | 4,649.96 ms | 5,427.76 ms | 3,377.40 ms |
 
-Program load measures opening the memory-mapped PTE before lazy method
-initialization. Text is the first inference in a fresh benchmark process.
-Photo and audio show the first call to each encoder with the backbone already
-initialized. Timings exclude app launch and preprocessing. Peak RSS is the
-benchmark process high-water mark over the fixture run.
+Program load opens the mapped PTE. Text is the first inference in a fresh benchmark process. Photo and audio are the first encoder calls with the backbone already initialized. Peak RSS is the process high-water mark over all seven fixtures.
 
-### Eager method loading
+### Eager startup and peak memory
 
-The native benchmark mirrored `eagerLoadMethods: true` using RNE's ExecuTorch 1.6 binaries. Eager load includes opening the PTE and initializing all methods in a fresh process. First-call times are measured after loading. Both exclude app launch and preprocessing.
-
-| Fused artifact and device | Eager load | First text | First photo | First audio | Peak RSS at ready | Peak RSS during run |
+| Fused artifact | Eager load | First text | First photo | First audio | Peak RSS at ready | Peak RSS during run |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| XNNPACK 8da4w · Galaxy S20+ | 896.47 ms | 108.82 ms | 1,229.04 ms | 1,086.45 ms | 667.9 MiB | 835.1 MiB |
-| XNNPACK 8da4w · iPhone SE | 433.78 ms | 43.06 ms | 681.27 ms | 888.19 ms | 655.5 MiB | 826.4 MiB |
-| MLX + XNNPACK vision · iPhone SE | 1,186.22 ms | 3,731.39 ms | 896.62 ms | 2,054.10 ms | 208.0 MiB | 331.1 MiB |
-| MLX + Core ML vision · iPhone SE | 5,567.60 ms | 4,093.35 ms | 626.07 ms | 2,699.17 ms | 1,080.2 MiB | 1,087.5 MiB |
+| Galaxy S20+ XNNPACK 8da4w | 902.91 ms | 96.37 ms | 1,220.82 ms | 1,057.72 ms | 682.7 MiB | 849.8 MiB |
+| iPhone SE XNNPACK 8da4w | 501.78 ms | 65.49 ms | 733.94 ms | 912.49 ms | 512.2 MiB | 784.1 MiB |
+| iPhone SE MLX + XNNPACK vision | 1,015.91 ms | 3,827.27 ms | 951.62 ms | 2,766.65 ms | 219.3 MiB | 338.2 MiB |
+| iPhone SE MLX + Core ML vision | 5,869.98 ms | 4,767.96 ms | 658.05 ms | 3,264.46 ms | 1,071.6 MiB | 1,079.2 MiB |
 
-The iPhone started nominal for XNNPACK and MLX + XNNPACK vision, and fair for MLX + Core ML vision. All four eager runs produced finite outputs and matched the corresponding lazy runs' reported cosine scores on all eight fixtures.
+Eager load mirrors RNE's native method initialization before the first inference. Peak RSS during the run includes model loading.
 
-### Output quality and artifact hashes
-
-All five runs produced finite embeddings for all eight cases including the
-sequence bounds. XNNPACK's minimum cosine against the
-original eager reference was 0.96503, from the code fixture. Against the
-matching quantized eager model on Android, the minimum was 0.99718. A small
-held-out eager retrieval check preserved top-1 on six of six text queries
-against nine candidate documents. The Core ML and MLX hybrid minimum cosine
-was 0.96503 and 0.98650, respectively. The one-file Core ML + MLX
-variant's minimum cosine was 0.99975, and its thermal state stayed nominal.
-These compressed builds exceeded the strict FP32 elementwise tolerance.
-
-The Galaxy photo thread sweep at thermal status 1 measured 2,010 ms with two
-threads, 1,423 ms with four threads, and 1,655 ms with six threads. The main
-Galaxy run moved from thermal status 0 to 1. The iPhone XNNPACK sweep went
-from nominal to serious. The MLX hybrid stayed nominal.
-
-| Device-tested package | Bytes | SHA-256 |
-| --- | ---: | --- |
-| XNNPACK 8da4w | 536,077,312 | `e2a8cf57dede8171b76201fc099620cf39e0d8ddd3a032046edbfd6a741c4bee` |
-| MLX INT8 backbone/audio with 8da4w XNNPACK vision | 763,507,200 | `2fbf98938a0018e8353a64d90803aba27dc9fdf654fec0f35a0e15a18fd9fec6` |
-| Core ML INT8 media file | 897,696,564 | `79c70749eca685bf1815a5973a39577fc524dd4849000a4e0da2af63a8056210` |
-| Core ML INT8 vision with MLX INT8 backbone/audio | 798,981,504 | `0bdac03079f8f98f5c1023894981908d1663a0591d286054b9295b8303ec9517` |
-
-The Core ML package totals 1,433,773,876 bytes with its XNNPACK companion.
-
-The split XNNPACK package has a 213,484,160-byte backbone, a 149,179,008-byte
-vision encoder, and a 173,415,552-byte audio encoder. The standalone
-backbone's Galaxy medians were 30.59 ms for text and 41.80 ms for code.
-The split package produced finite embeddings with the same reported cosine
-as the fused package on all eight Galaxy fixtures.
+All runs returned finite embeddings and eager and lazy runs matched cosine scores within 0.000001. The compressed exports exceeded the strict FP32 elementwise tolerance. The iPhone XNNPACK runs were nominal. The Apple hybrids ran at fair thermal state, except for the MLX + XNNPACK vision eager run, which started at serious and ended at fair.
 
 ## Verification with preprocessing methods
 
@@ -165,8 +123,8 @@ as the fused package on all eight Galaxy fixtures.
 
 The Galaxy S20+ reproduced the reference vision patches, patch coordinates,
 and audio mask exactly with the full XNNPACK file. The maximum log-mel
-absolute difference was 0.00515. The encoder benchmarks preserved the
-previous reported cosine scores on all eight fixtures.
+absolute difference was 0.00515. Minimum benchmark cosine against Transformers was 0.96503 for XNNPACK on
+the Galaxy, from the code fixture, and 0.99975 for the Core ML + MLX variant.
 
 Both Apple files ran in the React Native Release app on iPhone SE
 (3rd generation). Minimum cosine against Transformers across text, photo,

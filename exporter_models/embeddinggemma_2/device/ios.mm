@@ -31,7 +31,7 @@ int run_benchmarks(const char*, const char*, int, int, float,
                                                                 inDomains:NSUserDomainMask].firstObject;
             NSURL* pte = [docs URLByAppendingPathComponent:args[1]];
             NSURL* fixtures = [docs URLByAppendingPathComponent:@"fixtures"];
-            std::vector<std::string> cases{"text", "code", "image", "audio", "video", "mixed", "min", "max"};
+            std::vector<std::string> cases{"text", "code", "image", "audio", "mixed", "min", "max"};
             const bool releaseMethods = args.count > 5 && [args[5] isEqualToString:@"--release-methods"];
             const bool eagerLoadMethods = args.count > 5 && [args[5] isEqualToString:@"--eager-load-methods"];
             const NSUInteger firstCase = releaseMethods || eagerLoadMethods ? 6 : 5;
