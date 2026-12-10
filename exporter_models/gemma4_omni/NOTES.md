@@ -287,3 +287,22 @@ XNNPACK retains sliding-layer K/V at absolute positions throughout the
 reads the relevant span in the original ring's slot order to preserve numerical
 parity during uninterrupted decode. Rewinding can reconstruct the prefix from
 the retained K/V entries.
+
+## Vulkan decoder allocations (RNE #1695)
+
+On Galaxy S20+ (Exynos 990, Mali-G77) with the RNE 1.0.0 Android runtime
+(`v0.11.5-libs`), the Omni Vulkan export from HF `v0.11.1` returns a
+constant -30 logit vector on the second decode step. This also happens when
+the decoder receives the correct first token from the XNNPACK control.
+The serialized logits and the PLE input both use allocation 0. Giving the
+logits their own allocation, or isolating the decoder inputs and the logits
+tail, still reproduces the failure on this device. Disabling reuse across the
+published decoder graph restores coherent output on the same runtime.
+
+The recipe sets `skip_memory_planning=True` for the Omni Vulkan
+`text_decoder` partitioner. This uses dedicated device allocations inside that
+delegate and may increase GPU working memory. The allocation override applies
+to the decoder only. The runtime defect behind the corrupt shared allocations
+has not been localized to a specific Vulkan operation.
+
+See [RNE #1695](https://github.com/software-mansion/react-native-executorch/issues/1695).
