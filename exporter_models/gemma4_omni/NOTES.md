@@ -337,3 +337,17 @@ Additional greedy smoke cases answered 17 × 9 with “153,” translated “goo
 morning” as “Buenos días,” returned the correct color for solid red and blue
 images with the same prompt, and transcribed the spoken JFK inaugural address
 clip with all expected words.
+
+### Vision geometry 672x960 (RNE #1661, 2026-12-10)
+
+448x640 letterbox with 2x2 pooling is off the HF distribution (3x3 pooling,
+aspect-preserving). TextVQA val, first 200 questions, VQA accuracy, greedy:
+
+| model | 448x640 2x2 | 672x960 3x3 |
+|---|---|---|
+| HF bf16 eager | 51.1 | 58.5 |
+| XNNPACK 8da4w .pte (published v0.11.1) | 46.9 | - |
+| XNNPACK 8da4w .pte (local rebuild) | 46.5 | 53.8 |
+
+672 vs published .pte: +6.9pp (paired bootstrap 95% CI +1.8..+12.2). HF native
+(280 soft tokens) scores 61.3. Vision arena grows 46.5 -> 104.6 MiB.
