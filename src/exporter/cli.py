@@ -77,14 +77,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             registry.check_extras(args.model)
             if use_export_all:
-                all_results = export_all(spec, export_script=str(script), output_dir=out_dir, size=args.size)
-                results = [{"file": r.file, "precision": r.precision} for r in all_results]
+                results = export_all(spec, export_script=str(script), output_dir=out_dir, size=args.size)
             else:
-                results = []
-                for variant in _select(spec, which):
-                    r = export_variant(spec, variant, export_script=str(script), output_dir=out_dir, size=args.size)
-                    results.append({"file": r.file, "precision": r.precision})
-            _emit({"model": spec.model, "results": results}, jm)
+                results = [
+                    export_variant(spec, variant, export_script=str(script), output_dir=out_dir, size=args.size)
+                    for variant in _select(spec, which)
+                ]
+            outputs = []
+            for result in results:
+                target = {"file": result.file} if result.components is None else {"components": result.components}
+                outputs.append({**target, "precision": result.precision})
+            _emit({"model": spec.model, "results": outputs}, jm)
             return 0
 
     except ExporterError as err:

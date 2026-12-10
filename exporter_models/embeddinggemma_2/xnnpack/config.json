@@ -1,0 +1,220 @@
+{
+  "$schema": "https://huggingface.co/software-mansion/react-native-executorch-spec/resolve/main/config.schema.json",
+  "model": "embeddinggemma_2",
+  "family": "embeddinggemma",
+  "capabilities": [
+    "text-embedding",
+    "image-embedding"
+  ],
+  "backend": "xnnpack",
+  "license": "apache-2.0",
+  "variants": [
+    {
+      "file": "embeddinggemma_2_8da4w_xnnpack_preprocess.pte",
+      "precision": "8da4w",
+      "quantized": true,
+      "default": true,
+      "methods": {
+        "forward": {
+          "inputs": [
+            {
+              "name": "input_ids",
+              "shape": [
+                1,
+                1024
+              ],
+              "dtype": "int64"
+            },
+            {
+              "name": "attention_mask",
+              "shape": [
+                1,
+                1024
+              ],
+              "dtype": "int32"
+            },
+            {
+              "name": "media_embeddings",
+              "shape": [
+                1,
+                1024,
+                512
+              ],
+              "dtype": "float32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "embedding",
+              "shape": [
+                1,
+                768
+              ],
+              "dtype": "float32"
+            }
+          ]
+        },
+        "encode_vision": {
+          "inputs": [
+            {
+              "name": "pixel_values",
+              "shape": [
+                1,
+                630,
+                768
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "position_ids",
+              "shape": [
+                1,
+                630,
+                2
+              ],
+              "dtype": "int64"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "soft_tokens",
+              "shape": [
+                1,
+                70,
+                512
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "valid_tokens",
+              "shape": [
+                1,
+                70
+              ],
+              "dtype": "int32"
+            }
+          ]
+        },
+        "encode_audio": {
+          "inputs": [
+            {
+              "name": "input_features",
+              "shape": [
+                1,
+                1120,
+                128
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "input_features_mask",
+              "shape": [
+                1,
+                1120
+              ],
+              "dtype": "int32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "soft_tokens",
+              "shape": [
+                1,
+                280,
+                512
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "valid_tokens",
+              "shape": [
+                1,
+                280
+              ],
+              "dtype": "int32"
+            }
+          ]
+        },
+        "preprocess_vision": {
+          "inputs": [
+            {
+              "name": "rgb",
+              "shape": [
+                1,
+                483840
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "size",
+              "shape": [
+                2
+              ],
+              "dtype": "int32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pixel_values",
+              "shape": [
+                1,
+                630,
+                768
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "position_ids",
+              "shape": [
+                1,
+                630,
+                2
+              ],
+              "dtype": "int64"
+            }
+          ]
+        },
+        "preprocess_audio": {
+          "inputs": [
+            {
+              "name": "pcm",
+              "shape": [
+                1,
+                179360
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "valid_samples",
+              "shape": [
+                1
+              ],
+              "dtype": "int32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "input_features",
+              "shape": [
+                1,
+                1120,
+                128
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "input_features_mask",
+              "shape": [
+                1,
+                1120
+              ],
+              "dtype": "int32"
+            }
+          ]
+        }
+      },
+      "quantize": "8da4w",
+      "embedding_quantize": "int8"
+    }
+  ]
+}

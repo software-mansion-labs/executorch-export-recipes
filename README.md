@@ -72,7 +72,7 @@ current catalog. Examples include:
 | Detection and segmentation | [YOLO26](exporter_models/yolo26/), [RF-DETR](exporter_models/rfdetr_nano_detector/), [FastSAM](exporter_models/fast_sam/) |
 | Speech | [Whisper](exporter_models/whisper/), [Moonshine](exporter_models/moonshine/), [Kokoro](exporter_models/kokoro/), [FSMN VAD](exporter_models/fsmn_vad/) |
 | OCR and document processing | [PaddleOCR](exporter_models/paddleocr/), [EasyOCR](exporter_models/easyocr/), [document layout](exporter_models/paddleocr_layout/) |
-| Embeddings and image processing | [LFM2.5 embeddings](exporter_models/lfm2_5_embedding_350m/), [Depth Anything V3](exporter_models/depth_anything_v3/), [MI-GAN](exporter_models/migan/), [style transfer](exporter_models/style_transfer_mosaic/) |
+| Embeddings and image processing | [EmbeddingGemma 2](exporter_models/embeddinggemma_2/), [LFM2.5 embeddings](exporter_models/lfm2_5_embedding_350m/), [Depth Anything V3](exporter_models/depth_anything_v3/), [MI-GAN](exporter_models/migan/), [style transfer](exporter_models/style_transfer_mosaic/) |
 
 Backend availability is declared per model in `model.json`:
 
