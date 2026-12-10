@@ -7,6 +7,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from _preprocess import PrepareAudio, PrepareVision
+
 SOURCE = "google/embeddinggemma-2"
 REVISION = "f9972ac22e696a105c482202646979e33e4b5a1e"
 
@@ -136,8 +138,12 @@ def capture(variant, prepare=None, *, backbone_encoder=Embed):
         "encode_vision": EncodeVision(model, vision_patches),
         "encode_audio": EncodeAudio(model, audio_frames),
     }
+    if "preprocess_vision" in methods:
+        wrappers["preprocess_vision"] = PrepareVision(vision_patches)
+    if "preprocess_audio" in methods:
+        wrappers["preprocess_audio"] = PrepareAudio(audio_frames)
     for name, wrapper in wrappers.items():
-        if prepare is not None:
+        if prepare is not None and not name.startswith("preprocess_"):
             prepare(name, wrapper)
         inputs = []
         for spec in methods[name]["inputs"]:
@@ -145,6 +151,8 @@ def capture(variant, prepare=None, *, backbone_encoder=Embed):
             if name == "forward":
                 shape[1] = 32
             inputs.append(torch.ones(shape, dtype=getattr(torch, spec["dtype"])))
+        if name == "preprocess_vision":
+            inputs[1] = torch.tensor([336, 480], dtype=torch.int32)
         dynamic = ({1: tokens}, {1: tokens}, {1: tokens}) if name == "forward" else None
         print(f"Capturing {name}", flush=True)
         yield name, torch.export.export(wrapper.eval(), tuple(inputs), dynamic_shapes=dynamic)

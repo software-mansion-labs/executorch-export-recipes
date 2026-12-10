@@ -10,7 +10,7 @@
   "license": "apache-2.0",
   "variants": [
     {
-      "file": "embeddinggemma_2_8w_mlx_8da4w_vision.pte",
+      "file": "embeddinggemma_2_8w_mlx_8da4w_vision_preprocess.pte",
       "precision": "int8",
       "quantized": true,
       "default": true,
@@ -134,12 +134,89 @@
               "dtype": "int32"
             }
           ]
+        },
+        "preprocess_vision": {
+          "inputs": [
+            {
+              "name": "rgb",
+              "shape": [
+                1,
+                483840
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "size",
+              "shape": [
+                2
+              ],
+              "dtype": "int32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pixel_values",
+              "shape": [
+                1,
+                630,
+                768
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "position_ids",
+              "shape": [
+                1,
+                630,
+                2
+              ],
+              "dtype": "int64"
+            }
+          ]
+        },
+        "preprocess_audio": {
+          "inputs": [
+            {
+              "name": "pcm",
+              "shape": [
+                1,
+                179360
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "valid_samples",
+              "shape": [
+                1
+              ],
+              "dtype": "int32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "input_features",
+              "shape": [
+                1,
+                1120,
+                128
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "input_features_mask",
+              "shape": [
+                1,
+                1120
+              ],
+              "dtype": "int32"
+            }
+          ]
         }
       },
       "quantize": "8da4w"
     },
     {
-      "file": "embeddinggemma_2_8w_mlx_int8_coreml_vision.pte",
+      "file": "embeddinggemma_2_8w_mlx_int8_coreml_vision_preprocess.pte",
       "precision": "int8_coreml_vision",
       "quantized": true,
       "default": false,
@@ -259,6 +336,83 @@
               "shape": [
                 1,
                 280
+              ],
+              "dtype": "int32"
+            }
+          ]
+        },
+        "preprocess_vision": {
+          "inputs": [
+            {
+              "name": "rgb",
+              "shape": [
+                1,
+                483840
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "size",
+              "shape": [
+                2
+              ],
+              "dtype": "int32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pixel_values",
+              "shape": [
+                1,
+                630,
+                768
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "position_ids",
+              "shape": [
+                1,
+                630,
+                2
+              ],
+              "dtype": "int64"
+            }
+          ]
+        },
+        "preprocess_audio": {
+          "inputs": [
+            {
+              "name": "pcm",
+              "shape": [
+                1,
+                179360
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "valid_samples",
+              "shape": [
+                1
+              ],
+              "dtype": "int32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "input_features",
+              "shape": [
+                1,
+                1120,
+                128
+              ],
+              "dtype": "float32"
+            },
+            {
+              "name": "input_features_mask",
+              "shape": [
+                1,
+                1120
               ],
               "dtype": "int32"
             }

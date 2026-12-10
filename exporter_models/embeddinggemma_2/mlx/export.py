@@ -41,6 +41,8 @@ def export(config: dict, out_dir: str) -> None:
             "forward": [MLXPartitioner()],
             "encode_audio": [MLXPartitioner()],
             "encode_vision": [int8_partitioner() if coreml_vision else XnnpackPartitioner()],
+            "preprocess_vision": [],
+            "preprocess_audio": [MLXPartitioner()],
         },
         transform_passes={"forward": get_default_passes(), "encode_audio": get_default_passes()},
         compile_config=EdgeCompileConfig(_check_ir_validity=False, _skip_dim_order=True),

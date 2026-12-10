@@ -47,6 +47,7 @@ def export(config: dict, out_dir: str) -> None:
     cpu_spec = registry.load("embeddinggemma_2", backend="xnnpack")
     cpu_variant = cpu_spec.default_variant()
     cpu_variant.file = components["backbone"]
+    cpu_variant.methods = {name: cpu_variant.methods[name] for name in variant["methods"]}
     export_variant(
         cpu_spec, cpu_variant, export_script=str(model_dir / "xnnpack" / "export.py"),
         output_dir=out_dir,

@@ -140,6 +140,40 @@ def read(path, dtype, shape):
     return torch.from_numpy(np.fromfile(path, dtype=dtype).reshape(shape))
 
 
+def check_frontends(pte, fixtures, audio_path):
+    from executorch.runtime import Runtime
+
+    program = Runtime.get().load_program(str(pte))
+    image = fixtures / "image"
+    patches = read(image / "0.0", "<f4", (1, 630, 768))
+    positions = read(image / "0.1", "<i8", (1, 630, 2))
+    width, height = ((positions.amax(dim=1) + 1) * 16).flatten().tolist()
+    patch_rows, patch_cols = height // 16, width // 16
+    valid_patches = patches[:, :patch_rows * patch_cols]
+    rgb = valid_patches.reshape(1, patch_rows, patch_cols, 16, 16, 3)
+    packed = rgb.permute(0, 5, 1, 3, 2, 4).flatten()
+    pixels = F.pad(packed, (0, 483840 - packed.numel())).unsqueeze(0)
+    size = torch.tensor([height, width], dtype=torch.int32)
+    actual_patches, actual_positions = program.load_method("preprocess_vision").execute((pixels, size))
+    torch.testing.assert_close(actual_patches, patches, atol=0, rtol=0)
+    torch.testing.assert_close(actual_positions, positions, atol=0, rtol=0)
+    print("Vision patches and positions match exactly", flush=True)
+
+    samples = torch.from_numpy(audio_clip(audio_path))
+    pcm = F.pad(samples, (0, 179360 - samples.numel())).unsqueeze(0)
+    count = torch.tensor([samples.numel()], dtype=torch.int32)
+    actual_mel, actual_mask = program.load_method("preprocess_audio").execute((pcm, count))
+    audio = fixtures / "audio"
+    expected_mel = read(audio / "0.0", "<f4", (1, 1120, 128))
+    expected_mask = read(audio / "0.1", "<i4", (1, 1120))
+    torch.testing.assert_close(actual_mask, expected_mask, atol=0, rtol=0)
+    torch.testing.assert_close(actual_mel, expected_mel, atol=0.01, rtol=0)
+    cosine = F.cosine_similarity(actual_mel.double().flatten(), expected_mel.double().flatten(), dim=0)
+    if cosine < 0.99999:
+        raise AssertionError(f"Audio frontend cosine {cosine.item():.9f} is below 0.99999")
+    print(f"Audio mask matches exactly, log-mel cosine {cosine.item():.9f}", flush=True)
+
+
 def check_metadata(program, methods):
     scalar_types = {"int32": 3, "int64": 4, "float32": 6}
     for name, spec in methods.items():
@@ -266,6 +300,10 @@ if __name__ == "__main__":
     verify = commands.add_parser("check")
     verify.add_argument("pte", type=Path)
     verify.add_argument("fixtures", type=Path)
+    frontends = commands.add_parser("check-frontends")
+    frontends.add_argument("pte", type=Path)
+    frontends.add_argument("fixtures", type=Path)
+    frontends.add_argument("audio", type=Path)
     build.add_argument("--vision-soft-tokens", type=int, choices=(70, 140), default=70)
     verify.add_argument("--vision-soft-tokens", type=int, choices=(70, 140))
     verify.add_argument("--compare-pte", type=Path)
@@ -273,5 +311,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.fixtures, args.image, args.audio, args.video, args.vision_soft_tokens)
+    elif args.command == "check-frontends":
+        check_frontends(args.pte, args.fixtures, args.audio)
     else:
         check(args.pte, args.fixtures, args.vision_soft_tokens, args.compare_pte, args.backend)

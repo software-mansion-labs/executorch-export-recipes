@@ -38,8 +38,15 @@ iOS runtime that registers both delegates and invoke the same methods.
 | `forward` | `[1, L]` int64 token IDs, `[1, L]` int32 attention mask, and `[1, L, 512]` FP32 aligned media rows | `[1, 768]` normalized FP32 embedding |
 | `encode_vision` | `[1, 630, 768]` FP32 patches and `[1, 630, 2]` int64 coordinates | `[1, 70, 512]` FP32 features and `[1, 70]` int32 validity mask |
 | `encode_audio` | `[1, 1120, 128]` FP32 features and `[1, 1120]` int32 mask | `[1, 280, 512]` FP32 features and `[1, 280]` int32 validity mask |
+| `preprocess_vision` | `[1, 483840]` FP32 packed buffer with normalized CHW pixels at the beginning, and `[2]` int32 resized height and width | Patches and coordinates for `encode_vision` |
+| `preprocess_audio` | `[1, 179360]` FP32 mono 16 kHz PCM and `[1]` int32 valid sample count | Log-mel features and mask for `encode_audio` |
 
 Use the checkpoint processor and pass `-1` for both coordinates of padded vision patches. Call the vision encoder once per image or sampled video frame. Insert valid media rows in placeholder order, with zeros at text or padding positions. The expanded prompt must have 2–1,024 tokens. The backbone embeds its dynamic input contract in `get_model_schema`.
+
+The fused `_preprocess.pte` files include both preprocessing methods. Resize
+each image to an aspect-ratio-preserving size that fits 630 patches, round each
+side down to a multiple of 48, and normalize pixels to `[0, 1]` in CHW order.
+The RNE task uses its existing image preprocessor for these steps.
 
 ## Verification
 
@@ -49,13 +56,16 @@ The fixtures use a [cat photo](https://huggingface.co/datasets/huggingface/docum
 model=exporter_models/embeddinggemma_2
 uv run --project "$model" python "$model/validate.py" prepare \
   exports/embeddinggemma_2/fixtures cat.jpg jfk.wav concert.mp4
+uv run --project "$model" python "$model/validate.py" check-frontends \
+  exports/embeddinggemma_2/xnnpack/embeddinggemma_2_8da4w_xnnpack_preprocess.pte \
+  exports/embeddinggemma_2/fixtures jfk.wav
 ```
 
 Compile `device/` with CMake and set `ET_NATIVE` to the neighboring React Native ExecuTorch package's `third-party` directory. For Android, set the NDK toolchain, `ANDROID_ABI=arm64-v8a`, and `ANDROID_STL=c++_shared`. Launch from the directory with the native libraries and files.
 
 ```sh
 LD_PRELOAD=./libexecutorch.so LD_LIBRARY_PATH=. ./embedding_bench \
-  ./libxnnpack_executorch_backend.so embeddinggemma_2_8da4w_xnnpack.pte \
+  ./libxnnpack_executorch_backend.so embeddinggemma_2_8da4w_xnnpack_preprocess.pte \
   fixtures 1 5 0.0001
 ```
 
@@ -64,6 +74,8 @@ Pass a component directory for a split benchmark. For iOS, use `-G Xcode -DCMAKE
 For fused files, pass `--eager-load-methods` after the tolerance and before fixture names on either platform to mirror React Native ExecuTorch's eager method initialization.
 
 ## Device measurements
+
+These inference measurements used the original encoder-input fixtures.
 
 The devices used the neighboring React Native ExecuTorch `main` at
 `6fc060c43a52be4fbfa238e1d71c4220bbee2a88` and its `v0.11.5-libs` binaries
