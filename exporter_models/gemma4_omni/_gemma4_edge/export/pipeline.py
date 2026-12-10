@@ -1050,9 +1050,7 @@ def _build_partitioners(recipe: Recipe) -> dict:
     1.00x, i.e. none). Fresh instances per method, as the XNNPACK recipes
     build them.
 
-    Vulkan: ONE `VulkanPartitioner` instance shared across the decoder and
-    vision methods. No storage-type override, no
-    memory-layout override, no fp16 flag, no allowlist.
+    Vulkan: a partitioner per delegated method with dynamic shapes enabled.
       - `require_dynamic_shapes=True` makes the partitioner refuse ops whose
         Vulkan implementation has no `resize_fn`, instead of silently
         producing a delegate that computes against stale shapes.
@@ -1079,10 +1077,6 @@ def _build_partitioners(recipe: Recipe) -> dict:
         VulkanPartitioner,
     )
 
-    shared = VulkanPartitioner(
-        compile_options={"require_dynamic_shapes": True},
-        operator_blocklist={exir_ops.edge.torchao.dequantize_affine.default},
-    )
     out: dict = {}
     for method in recipe.method_names:
         if method == "token_embedding":
@@ -1094,7 +1088,18 @@ def _build_partitioners(recipe: Recipe) -> dict:
         elif method == "audio_encoder" and recipe.audio_backend == "xnnpack":
             out[method] = _xnnpack_pair()
         else:
-            out[method] = [shared]
+            compile_options = {"require_dynamic_shapes": True}
+            if method == "text_decoder":
+                # EXPORT PATCH (RNE #1695): the shipped Vulkan runtime can
+                # corrupt Omni logits when decoder tensors alias device memory.
+                # Dedicated logits alone leave the Mali-G77 decode path broken.
+                compile_options["skip_memory_planning"] = True
+            out[method] = [
+                VulkanPartitioner(
+                    compile_options=compile_options,
+                    operator_blocklist=[exir_ops.edge.torchao.dequantize_affine.default],
+                )
+            ]
     return out
 
 
