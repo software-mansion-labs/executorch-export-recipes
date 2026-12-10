@@ -306,3 +306,34 @@ to the decoder only. The runtime defect behind the corrupt shared allocations
 has not been localized to a specific Vulkan operation.
 
 See [RNE #1695](https://github.com/software-mansion/react-native-executorch/issues/1695).
+
+### Verification on Galaxy S20+
+
+The fresh 4,007,794,816-byte export has SHA-256
+`282015fa4ddaa2b4e9fed14169c380368b42d1081a238f7aee3893aa1256e3ba`.
+It was built from Gemma 4 E2B-it checkpoint revision
+`4adf15748de9e1a0097b6274cee9c15836c41c37` using Python 3.11.18,
+PyTorch 2.15.0, TorchAO 0.18.0, Transformers 5.14.1, and ExecuTorch 1.6.0
+with the fork's Vulkan and shared backend transforms from `63b80af6a`.
+The four inference method signatures and all exported constants, including
+the model schema, match the published artifact. The new Vulkan text decoder
+contains no shared allocation IDs.
+
+The Galaxy S20+ generated “The capital of France is Paris.” The eight full
+logit vectors were bit-identical to the allocation-only prototype. The
+XNNPACK control selected the same eight greedy tokens, with logit cosine
+similarity of at least 0.997 for this prompt.
+
+The Android release build of `apps/benchmarks` at RNE commit `6fc060c43a`
+passed `llm-rewind` using this artifact via `--url-map`. The image and audio
+prompt reached cache position 351. After generating 16 tokens, the benchmark
+advanced to position 1,646 and replayed the same decoded pieces after
+`reset(351)` and after `reset()` followed by a fresh multimodal prefill. The
+cache capacity remained 2,048 tokens.
+The standard `full` LLM case for this variant also completed its 64-token
+generation workload.
+
+Additional greedy smoke cases answered 17 × 9 with “153,” translated “good
+morning” as “Buenos días,” returned the correct color for solid red and blue
+images with the same prompt, and transcribed the spoken JFK inaugural address
+clip with all expected words.
