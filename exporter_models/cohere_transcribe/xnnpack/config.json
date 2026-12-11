@@ -1,0 +1,55 @@
+{
+  "$schema": "https://huggingface.co/software-mansion/react-native-executorch-spec/resolve/main/config.schema.json",
+  "model": "cohere_transcribe_2_0_nano",
+  "family": "cohere_transcribe",
+  "capabilities": [
+    "speech-to-text"
+  ],
+  "backend": "xnnpack",
+  "license": "apache-2.0",
+  "variants": [
+    {
+      "file": "cohere_transcribe_2_0_nano_xnnpack_8da4w_mixed.pte",
+      "precision": "8da4w",
+      "quantized": true,
+      "quantize": "mixa",
+      "default": true,
+      "methods": {
+        "encode": {
+          "inputs": [
+            {"shape": [559360], "dtype": "float32"}
+          ],
+          "outputs": [
+            {"shape": [8, 8, 437, 128], "dtype": "float32"}
+          ]
+        },
+        "decode": {
+          "inputs": [
+            {"shape": [1, 1], "dtype": "int64"},
+            {"shape": [1], "dtype": "int64"},
+            {"shape": [8, 8, 437, 128], "dtype": "float32"}
+          ],
+          "outputs": [
+            {"shape": [1, 16384], "dtype": "float32"}
+          ]
+        },
+        "align": {
+          "inputs": [
+            {"shape": [559360], "dtype": "float32"}
+          ],
+          "outputs": [
+            {"shape": [437, 14965], "dtype": "float32"},
+            {"shape": [3496, 2], "dtype": "float32"}
+          ]
+        },
+        "get_max_tokens": 256,
+        "get_sample_rate": 16000,
+        "get_max_samples": 559360,
+        "get_min_samples": 2560,
+        "get_block_samples": 1280,
+        "get_eos_id": 3,
+        "get_decoder_start_id": 13764
+      }
+    }
+  ]
+}

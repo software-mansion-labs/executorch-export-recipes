@@ -1,0 +1,7 @@
+{
+  "hf": "https://huggingface.co/software-mansion/cohere-transcribe-2.0-nano-ExecuTorch",
+  "backends": [
+    "xnnpack"
+  ],
+  "config": "{backend}/config.json"
+}

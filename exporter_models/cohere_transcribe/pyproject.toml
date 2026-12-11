@@ -1,0 +1,25 @@
+# Per-model export environment for cohere_transcribe (XNNPACK).
+#   uv run --project exporter_models/cohere_transcribe exporter export cohere_transcribe --backend xnnpack --output-dir <dir>
+#
+# Targets ExecuTorch 1.6 (react-native-executorch's 1.6 native libs).
+[project]
+name = "exporter-model-cohere-transcribe"
+version = "0"
+requires-python = "==3.11.*"  # executorch 1.6.0 ships cp311+ wheels only
+dependencies = [
+    "exporter",
+    "torch==2.15.0",
+    "executorch==1.6.0",
+    "torchao==0.18.0",
+    "transformers==5.27.0",
+    "safetensors==0.8.0",
+    "soundfile==0.13.1",
+]
+
+[tool.uv]
+# Exports run only on this macOS arm64 host; limit resolution to it so the
+# torch +cpu-vs-plain platform split can't fail the lock.
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+exporter = { path = "../..", editable = true }
