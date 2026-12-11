@@ -1,82 +1,83 @@
 from transformers import AutoProcessor
 import numpy as np
 import torch
-import torch.nn as nn
+
+# log10 of Whisper's 1e-10 clamp: what a frame of its zero padding comes out as.
+_LOG10_FLOOR = -10.0
+_LN10 = float(np.log(10.0))
 
 
 class ProcessorTorchModule(torch.nn.Module):
-    def __init__(self, processor: AutoProcessor):
+    """Whisper's log-mel spectrogram, matching openai/whisper and the HF feature extractor.
+
+    Whisper zero-pads the audio to 30 s, takes an STFT, and computes log10 of the
+    mel-filtered power. This module runs the STFT over the real audio only, so shorter
+    audio costs less, and fills the remaining frames with what Whisper's padding gives.
+    """
+
+    def __init__(self, processor: AutoProcessor, normalize_peak: bool = False):
         super().__init__()
+        # For fp16 compute: the power spectrum of quiet audio underflows fp16, so scale the
+        # waveform to unit peak first and take the scale back out in the log domain.
+        self.normalize_peak = normalize_peak
         self.feature_extractor = processor.feature_extractor  # type: ignore
-        # Extract preprocessing parameters
         self.n_fft = self.feature_extractor.n_fft
         self.hop_length = self.feature_extractor.hop_length
         self.n_mels = self.feature_extractor.feature_size
+        self.n_frames = self.feature_extractor.nb_max_frames
         self.sampling_rate = self.feature_extractor.sampling_rate
 
-        # Create mel filter bank as a parameter
-        # mel_filters should be [n_mels, n_fft//2 + 1] = [80, 201]
+        # [n_freqs, n_mels]. Built explicitly in fp32 here and below: under an fp16/bf16
+        # default dtype the cos/sin of 2 * pi * k * n / n_fft come out wrong.
         mel_filters = torch.from_numpy(self.feature_extractor.mel_filters).float()
         self.register_buffer("mel_filters", mel_filters)
 
-        # Register Hann window as buffer to avoid non-aten ops
-        hann_window = torch.hann_window(self.n_fft)
-        self.register_buffer("hann_window", hann_window)
-
-        # Precompute STFT kernels for XNNPACK compatibility (avoids complex tensors and non-delegated STFT)
-        k = torch.arange(self.n_fft // 2 + 1).view(-1, 1)
-        n = torch.arange(self.n_fft).view(1, -1)
-        cos_kernel = torch.cos(2 * np.pi * k * n / self.n_fft) * self.hann_window
-        sin_kernel = -torch.sin(2 * np.pi * k * n / self.n_fft) * self.hann_window
-        # Kernel shape: [out_channels, 1, kernel_size] = [2 * (n_fft//2 + 1), 1, n_fft].
-        # Real and imaginary rows are kept in two contiguous blocks rather than
-        # interleaved, so the magnitude below can slice them apart instead of
-        # reducing with sum(). See forward().
+        # STFT as a conv1d over precomputed kernels, so every backend can delegate it.
+        # Real and imaginary rows are two contiguous blocks, sliced apart in forward()
+        # instead of reduced with sum(), which no backend delegates.
+        hann_window = torch.hann_window(self.n_fft, dtype=torch.float32)
+        k = torch.arange(self.n_fft // 2 + 1, dtype=torch.float64).view(-1, 1)
+        n = torch.arange(self.n_fft, dtype=torch.float64).view(1, -1)
+        cos_kernel = torch.cos(2 * np.pi * k * n / self.n_fft).float() * hann_window
+        sin_kernel = -torch.sin(2 * np.pi * k * n / self.n_fft).float() * hann_window
         stft_kernel = torch.cat([cos_kernel, sin_kernel], dim=0).unsqueeze(1)
         self.register_buffer("stft_kernel", stft_kernel.contiguous())
 
-    def pad(self, mel_spec):
-        """Ensures output has shape (80, 3000) by padding or truncating along time axis (dim=1)."""
-        # Use a static over-pad (3001) then a static slice — avoids dynamic padding amounts
-        # which CoreML cannot lower for multi-dimensional tensors. The extra zeros are harmless.
-        mel_spec = torch.nn.functional.pad(mel_spec, (0, 3001), mode="constant", value=0)
-        return mel_spec[:, :3000]
-
     def forward(self, waveform: torch.Tensor) -> torch.Tensor:
-        # 1. Compute STFT using Conv1d for XNNPACK delegation (avoids non-delegated complex ops)
-        padding = self.n_fft // 2
-        # Use constant padding for widest compatibility; reflect padding is often not delegated
-        x = torch.nn.functional.pad(waveform.view(1, 1, -1), (padding, padding), mode="constant", value=0)
-        
-        # Conv1d gives us real and imaginary parts as separate channels
-        # Output shape: [1, 2 * (n_fft//2 + 1), time_frames]
+        half = self.n_fft // 2
+        if self.normalize_peak:
+            peak = torch.clamp(waveform.abs().max(), min=1e-4)
+            waveform = waveform / peak
+        x = waveform.view(1, 1, -1)
+
+        # The end gets Whisper's own zero padding to 30 s, n_fft // 2 more than the STFT
+        # centering needs so the frames that straddle the end of the audio are computed.
+        # The start is zero-padded where Whisper reflects: that changes only the first two
+        # frames (feature error ~2e-3, no change in WER), and flip() splits partitions.
+        x = torch.nn.functional.pad(x, (half, 2 * half), mode="constant", value=0)
+
+        # [1, 2 * n_freqs, time_frames]
         stft = torch.nn.functional.conv1d(x, self.stft_kernel, stride=self.hop_length)
-        
-        # 2. Get magnitude spectrogram: sqrt(Real^2 + Imag^2)
-        # The real and imaginary halves are contiguous channel blocks, so they can
-        # be sliced apart and combined with mul/add. This is bit-identical to the
-        # view + pow + sum(dim=1) formulation but emits no reduction op, which no
-        # backend delegates: sum() alone cost 13.5 ms on Vulkan and 8.7 ms on
-        # XNNPACK (Adreno 840), both from the op itself and from the partition
-        # split it forced around it.
+
         n_freqs = self.n_fft // 2 + 1
         real = stft[:, :n_freqs, :]
         imag = stft[:, n_freqs:, :]
-        magnitude = torch.sqrt(real * real + imag * imag + 1e-10).view(n_freqs, -1)
+        power = (real * real + imag * imag).view(n_freqs, -1)
 
-        # 3. Apply mel filter bank
-        # Result should be: [80, time_frames]
-        mel_spec = self.mel_filters.T @ magnitude
-
-        # 4. Convert to log scale
+        mel_spec = self.mel_filters.T @ power
+        # Natural log throughout; the log10 scaling is folded into the constants below.
         log_mel = torch.log(torch.clamp(mel_spec, min=1e-10))
+        if self.normalize_peak:
+            log_mel = torch.clamp(log_mel + 2.0 * torch.log(peak), min=_LOG10_FLOOR * _LN10)
+        # Before the padding: equal, since nothing is below the padding value, and taken
+        # here the max does not split the padding off into its own partition.
+        floor = log_mel.max() - 8.0 * _LN10
 
-        # 5. Normalize (Whisper-specific normalization)
-        # reference for this: https://github.com/openai/whisper/blob/c0d2f624c09dc18e709e37c2ad90c039a4eb72a2/whisper/audio.py#L155
-        log_mel = torch.maximum(log_mel, log_mel.max() - 8.0)
-        log_mel = (log_mel + 4.0) / 4.0
+        # Frames past the audio are Whisper's zero padding. Static over-pad then static
+        # slice: CoreML cannot lower a dynamic padding amount on a 2-D tensor.
+        log_mel = torch.nn.functional.pad(log_mel, (0, self.n_frames), mode="constant", value=_LOG10_FLOOR * _LN10)
+        log_mel = log_mel[:, : self.n_frames]
 
-        # 6. Pad to exactly 3000 time frames
-        log_mel = self.pad(log_mel)
-
-        return log_mel
+        # https://github.com/openai/whisper/blob/c0d2f624c09dc18e709e37c2ad90c039a4eb72a2/whisper/audio.py#L155
+        log_mel = torch.maximum(log_mel, floor)
+        return log_mel * (1.0 / (4.0 * _LN10)) + 1.0
