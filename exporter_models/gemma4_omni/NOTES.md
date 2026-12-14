@@ -351,3 +351,26 @@ aspect-preserving). TextVQA val, first 200 questions, VQA accuracy, greedy:
 
 672 vs published .pte: +6.9pp (paired bootstrap 95% CI +1.8..+12.2). HF native
 (280 soft tokens) scores 61.3. Vision arena grows 46.5 -> 104.6 MiB.
+
+XNNPACK one_hot fix (79d0ffa): HF's one_hot(pos) @ table const-folds into a
+(1, 2, P, 10240) fp32 constant at static shapes. Gathers instead: vision file at
+672 335.5 -> 93.4 MB, full .pte 3.48 GB (published 448: 3.62 GB), encoder peak
+RSS -324 MiB at 448. Outputs bit-identical; TextVQA first 50: same 50 answers.
+Vulkan (F.embedding) was never affected.
+
+Device, 2026-12-11. Vision encode = executor_runner, median of 10 after warmup,
+3 interleaved thermal-gated rounds (S26 Ultra):
+
+| vision encode | 448 | 672 |
+|---|---|---|
+| XNNPACK, published | 920 ms / 504 MiB | - |
+| XNNPACK, one_hot fix | 731 ms / 180 MiB | 3475 ms / 294 MiB |
+| Vulkan | 1202 ms | 4758 ms |
+
+RNE nlp app, 8 TextVQA questions, median per question (prefill = 307 tokens at
+both geometries, so the delta is the vision encode):
+
+| app | 448 published | 672 |
+|---|---|---|
+| S26 XNNPACK | 8.3 s, peak RSS 2.93 GiB | 10.7 s, 2.59 GiB |
+| iPhone 16 MLX | 2.1 s | 3.05 s |
