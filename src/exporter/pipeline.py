@@ -7,8 +7,9 @@ from .spec import Spec, Variant
 
 @dataclass
 class VariantResult:
-    file: str
+    file: str | None
     precision: str
+    components: dict[str, str] | None = None
 
 
 @dataclass
@@ -34,7 +35,12 @@ def plan(spec: Spec, *, export_script: str, which: str | None, output_dir: str) 
         model=spec.model,
         backend=spec.backend,
         export_script=str(export_script),
-        variants=[v.file for v in variants],
+        variants=[
+            filename
+            for variant in variants
+            for filename in (variant.components.values() if variant.components is not None else (variant.file,))
+            if filename is not None
+        ],
         output_dir=output_dir,
     )
 
@@ -67,7 +73,7 @@ def export_variant(spec: Spec, variant: Variant, *, export_script: str, output_d
         "variant": _variant_config(variant),
     }
     run_export(export_script, config_dict, output_dir)
-    return VariantResult(file=variant.file, precision=variant.precision)
+    return VariantResult(file=variant.file, precision=variant.precision, components=variant.components)
 
 
 def export_all(spec: Spec, *, export_script: str, output_dir: str, size: str | None = None) -> list[VariantResult]:
@@ -78,4 +84,4 @@ def export_all(spec: Spec, *, export_script: str, output_dir: str, size: str | N
         "variants": [_variant_config(v) for v in spec.variants],
     }
     run_export(export_script, config_dict, output_dir)
-    return [VariantResult(file=v.file, precision=v.precision) for v in spec.variants]
+    return [VariantResult(file=v.file, precision=v.precision, components=v.components) for v in spec.variants]
