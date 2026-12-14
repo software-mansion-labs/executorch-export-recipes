@@ -213,14 +213,14 @@ def _p5_patch_embedder_where() -> bool:
     from transformers.models.gemma4.modeling_gemma4 import Gemma4VisionPatchEmbedder
 
     def position_embeddings_nowhere(self, pixel_position_ids, padding_positions):
+        # Two gathers instead of HF's one_hot @ table: the static position ids
+        # const-fold the one_hot into a (1, 2, P, 10240) fp32 constant (206 MB
+        # at 2520 patches) plus a 40 GFLOP matmul per image.
         clamped_positions = pixel_position_ids.clamp(min=0)
-        one_hot = F.one_hot(
-            clamped_positions, num_classes=self.position_embedding_size
+        table = self.position_embedding_table
+        return F.embedding(clamped_positions[..., 0], table[0]) + F.embedding(
+            clamped_positions[..., 1], table[1]
         )
-        one_hot = one_hot.permute(0, 2, 1, 3).to(self.position_embedding_table)
-        position_embeddings = one_hot @ self.position_embedding_table
-        position_embeddings = position_embeddings.sum(dim=1)
-        return position_embeddings
 
     Gemma4VisionPatchEmbedder._position_embeddings = position_embeddings_nowhere
     _applied.add(P5_PATCH_EMBEDDER_WHERE)
