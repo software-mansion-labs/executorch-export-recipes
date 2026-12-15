@@ -122,7 +122,7 @@ wheels = [
 
 [[package]]
 name = "executorch"
-version = "1.4.1+67ccaf9"
+version = "1.6.0+82dac80"
 source = { git = "https://github.com/software-mansion-labs/executorch?branch=%40ms%2Fseparate-backends-1.6.0#82dac8068a89985a632e9c84e304f15ce32f2df8" }
 dependencies = [
     { name = "coremltools", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
