@@ -374,3 +374,8 @@ both geometries, so the delta is the vision encode):
 |---|---|---|
 | S26 XNNPACK | 8.3 s, peak RSS 2.93 GiB | 10.7 s, 2.59 GiB |
 | iPhone 16 MLX | 2.1 s | 3.05 s |
+| S26 Vulkan (with #32) | - | 10.2 s, prefill 2.0 s |
+
+Vulkan 672 (HF `v1.1.0-dev` b45fb40) was exported with the full fork, so its
+audio_encoder stores 110 XNNPACK tensors as named data instead of inline. Vulkan
+blobs match #32's export and audio outputs are bit-identical.
