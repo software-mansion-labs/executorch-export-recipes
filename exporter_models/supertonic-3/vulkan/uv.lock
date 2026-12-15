@@ -123,7 +123,7 @@ wheels = [
 [[package]]
 name = "executorch"
 version = "1.4.1+67ccaf9"
-source = { git = "https://github.com/software-mansion-labs/executorch?branch=%40ms%2Fseparate-backends-1.4.1#67ccaf9f5f87710920039748ed6cbc936f4ab63a" }
+source = { git = "https://github.com/software-mansion-labs/executorch?branch=%40ms%2Fseparate-backends-1.6.0#82dac8068a89985a632e9c84e304f15ce32f2df8" }
 dependencies = [
     { name = "coremltools", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "expecttest", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
@@ -191,7 +191,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "coremltools", specifier = "==9.0" },
-    { name = "executorch", git = "https://github.com/software-mansion-labs/executorch?branch=%40ms%2Fseparate-backends-1.4.1" },
+    { name = "executorch", git = "https://github.com/software-mansion-labs/executorch?branch=%40ms%2Fseparate-backends-1.6.0" },
     { name = "exporter", editable = "../../../" },
     { name = "numpy", specifier = "==2.0.0" },
     { name = "onnx", specifier = "==1.17.0" },
