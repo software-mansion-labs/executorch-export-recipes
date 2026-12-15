@@ -127,12 +127,12 @@ class Gemma4EdgeVisionConfig:
     use_reshape_pool: bool = False
     # Static grid shape used when `use_reshape_pool=True`. These are filled
     # by the caller before constructing the tower (the shipping recipes use
-    # VIS_NX=40, VIS_NY=28 at 448x640). When the flag is False these are
+    # VIS_NX=60, VIS_NY=42 at 672x960). When the flag is False these are
     # unused.
     patch_grid_nx: int = 0
     patch_grid_ny: int = 0
     # B3 — Pre-baked static bidirectional mask.
-    #      Vision tower at inference always processes a full 448x640 image
+    #      Vision tower at inference always processes a full 672x960 image
     #      with zero padded patches, so the bidirectional float mask is a
     #      constant `zeros(1, 1, kv_len, kv_len)`. Pre-bake as a buffer in
     #      `Gemma4EdgeVisionEncoder.__init__`; skip mask construction in

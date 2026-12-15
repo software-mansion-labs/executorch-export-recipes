@@ -184,8 +184,8 @@ class VisionEncoderExport(nn.Module):
         Raw 0..255 RGB (NOT pre-normalised): the ``* (1/255)`` rescale and the
         patchify unfold both live inside the graph. ``VIS_H = vis_ny *
         patch_size``, ``VIS_W = vis_nx * patch_size``; both recipes ship
-        448x640 (28x40 patches, POOL_K=2, 280 soft tokens) — 448x640 is the
-        caption-coherence floor, 224x320 hallucinates.
+        672x960 (42x60 patches, POOL_K=3, 280 soft tokens), the HF geometry.
+        448x640 with POOL_K=2 lost small scene text (RNE #1661).
         The runner MUST pass a contiguous tensor: ExecuTorch reads the raw
         buffer against the PTE's expected strides, so a non-contiguous view
         silently yields cos~=0.7 rather than an error.

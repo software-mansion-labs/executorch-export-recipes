@@ -6,7 +6,7 @@ large tables to Vulkan during load; the decoder and vision encoder use Vulkan.
 4-method PTE matching LLM_GEMMA_SPEC in react-native-executorch:
   - token_embedding: input_ids [1, S] (int64) -> inputs_embeds [1, S, 1536] (fp32), ple_tokens [1, S, 35, 256] (fp32)
   - text_decoder: embeds [1, S, 1536] (fp32), ple_tokens [1, S, 35, 256] (fp32), input_pos [S] (int64) -> logits [1, 1, 262144] (fp32)
-  - vision_encoder: pixel_values [1, 3, 448, 640] (fp32) -> embeds [1, 280, 1536] (fp32)
+  - vision_encoder: pixel_values [1, 3, 672, 960] (fp32) -> embeds [1, 280, 1536] (fp32)
   - audio_encoder: waveform [1, 7680*k] (fp32), num_valid_samples [1] (int64) -> audio_embeds [1, 12*k, 1536] (fp32), audio_mask [1, 12*k] (fp32)
 """
 import importlib
@@ -44,9 +44,9 @@ MAX_SEQ_LEN = 2048
 PREFILL_LEN = 128
 TEXT_DECODER_PREFILL_LEN = 128
 
-VIS_H = 448
-VIS_W = 640
-POOL_K = 2
+VIS_H = 672
+VIS_W = 960
+POOL_K = 3
 
 AUDIO_BLOCK_SAMPLES = 7680
 AUDIO_K_MIN = 1

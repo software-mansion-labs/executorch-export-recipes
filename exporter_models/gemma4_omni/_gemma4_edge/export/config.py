@@ -100,10 +100,12 @@ class LengthSpec:
     text_decoder_prefill_len: Optional[int] = None
 
     # --- vision ---
-    vision_h: int = 448
-    vision_w: int = 640
+    # HF Gemma 4 geometry: 280 soft tokens from 2520 patches, 3x3 pooled
+    # (pooling_kernel_size=3). 448x640 with 2x2 pooling lost small text (RNE #1661).
+    vision_h: int = 672
+    vision_w: int = 960
     patch_size: int = 16
-    pool_k: int = 2
+    pool_k: int = 3
     max_soft_tokens: int = 280
 
     # --- audio ---
