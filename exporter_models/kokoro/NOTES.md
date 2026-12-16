@@ -28,6 +28,13 @@ five modules, same per-module parameter counts), so only the weights differ.
   4741 ms for published XNNPACK; the dynamic build costs about 5% on top of that
   at full length and drops to ~180 ms at D = 120.
 
+## Padding and the bidirectional LSTMs
+
+The Core ML pair runs every bidirectional LSTM through `MaskedBiLSTM`, so the
+backward pass starts at the last real token (or frame), not in the padding.
+Without it durations of the closing sounds collapsed (`knife`: 14,2,5,4,4,3 ->
+13,2,4,3,2,1); with it they match the reference `KModel` exactly (RNE #1684).
+
 ## What was fixed in `_kokoro_model/istftnet.py`
 
 Two changes in `SineGen`, both verified against the original formulation:

@@ -30,6 +30,10 @@ Four coremltools limitations are worked around here rather than in
    sized zero block and slicing back to the padded length avoids the guard.
 4. The segmented phase scan must run a fixed number of steps: `while step < T`
    on a symbolic T guards on it and specializes the export.
+
+Every padded axis also needs `MaskedBiLSTM` (`mask_lstms`): `pack_padded_sequence`
+does not export, so a plain bidirectional LSTM starts its backward pass in the
+padding, which cut the closing sounds of every utterance short (RNE #1684).
 """
 
 import importlib.util
@@ -95,7 +99,7 @@ class DurationPredictor(torch.nn.Module):
         d = self.text_encoder_module(
             d_en, s, torch.tensor(input_ids.shape[-1]), ~text_mask
         )
-        x, _ = self.lstm(d)
+        x, _ = self.lstm(d, text_mask.sum())
         duration = self.duration_proj(x)
         duration = torch.sigmoid(duration).sum(axis=-1) / speed
         return torch.round(duration).clamp(min=1).long().squeeze(0), d
@@ -126,14 +130,14 @@ class Synthesizer(torch.nn.Module):
         en = d.transpose(-1, -2) @ pred_aln_trg
         x = en.transpose(-1, -2)
         # The shared LSTM is bidirectional and torch.export unrolls it over
-        # time, so it needs a static length. The published XNNPACK synthesizer
-        # pads it the same way.
+        # time, so it needs a static length; the padding is kept out of its
+        # backward pass by MaskedBiLSTM.
         original_seq_len = x.shape[1]
         torch._check_is_size(original_seq_len)
         x = torch.nn.functional.pad(
             x, (0, 0, 0, self.lstm_dur_padding - original_seq_len)
         )
-        x, _ = self.shared(x)
+        x, _ = self.shared(x, torch.ones_like(indices).sum())
         x = x[:, :original_seq_len, :]
         F0 = x.transpose(-1, -2)
         for block in self.F0_blocks:
@@ -345,6 +349,7 @@ def export(config: dict, out_dir: str) -> None:
     _load_kokoro_model()
     from kokoro_kokoro_model_coreml.model import KModel
     from kokoro_kokoro_model_coreml.istftnet import SineGen
+    from kokoro_kokoro_model_coreml.modules import mask_lstms
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -368,6 +373,7 @@ def export(config: dict, out_dir: str) -> None:
         disable_complex=True,
         lstm_padding=None,
     )
+    mask_lstms(model)
 
     # Example inputs only steer tracing, so a random voice reference is fine.
     voice_ref = torch.randn(1, VOICE_REF_SIZE)
