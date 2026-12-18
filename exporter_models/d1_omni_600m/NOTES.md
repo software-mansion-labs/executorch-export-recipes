@@ -167,6 +167,12 @@ and file reads are excluded.
 | iPhone SE 3 / MLX + Core ML, 64 MiB cache | 181/238 | 0 | 79 ms | 150 ms | 283 ms |
 | iPhone SE 3 / MLX + Core ML, 256 MiB cache | 181/238 | 0 | 71 ms | 117 ms | 171 ms |
 
+Device XNNPACK and MLX + Core ML picked different answers on nine questions.
+MLX + Core ML matched the checkpoint on all nine. It got seven right where
+XNNPACK was wrong, and XNNPACK got two right where the checkpoint was wrong.
+That gives MLX + Core ML five more correct answers overall (181 versus 176).
+The Core ML vision variant with an XNNPACK backbone is a separate export.
+
 These runs share devices with other workloads. Some iOS runs resumed after
 interruption. Treat the timings as directional. The Android Vulkan default
 had a slower image p90 than XNNPACK (1,041 vs 752 ms). The iOS Core ML
