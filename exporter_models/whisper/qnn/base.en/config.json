@@ -327,6 +327,7 @@
       "file": "whisper_base_en_qnn_int8_v69.pte",
       "precision": "int8",
       "quantized": true,
+      "embedding_quantize": "int8",
       "default": false,
       "methods": {
         "decode": {
@@ -390,6 +391,7 @@
       "file": "whisper_base_en_qnn_int8_v73.pte",
       "precision": "int8",
       "quantized": true,
+      "embedding_quantize": "int8",
       "default": false,
       "methods": {
         "decode": {
@@ -453,6 +455,7 @@
       "file": "whisper_base_en_qnn_int8_v75.pte",
       "precision": "int8",
       "quantized": true,
+      "embedding_quantize": "int8",
       "default": false,
       "methods": {
         "decode": {
@@ -516,6 +519,7 @@
       "file": "whisper_base_en_qnn_int8_v79.pte",
       "precision": "int8",
       "quantized": true,
+      "embedding_quantize": "int8",
       "default": false,
       "methods": {
         "decode": {
@@ -579,6 +583,7 @@
       "file": "whisper_base_en_qnn_int8_v81.pte",
       "precision": "int8",
       "quantized": true,
+      "embedding_quantize": "int8",
       "default": true,
       "methods": {
         "decode": {

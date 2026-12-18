@@ -164,6 +164,9 @@ def export(config: dict, out_dir: str) -> str:
     decoder_wrapper = vulkan._DecoderWrapper(
         decoder, model.dims.n_text_head, model.dims.n_audio_ctx, projection
     ).eval()
+    decoder_wrapper = vulkan._quantize_token_embedding(
+        decoder_wrapper, variant.get("embedding_quantize")
+    )
 
     n_cross_state = model.dims.n_text_layer * 2 * model.dims.n_audio_state
 

@@ -13,6 +13,8 @@
       "precision": "int8",
       "quantized": true,
       "quantize": "8da8w-pc",
+      "embedding_quantize": "int8",
+      "projection_quantize": "8da8w-pc",
       "default": true,
       "methods": {
         "decode": {
