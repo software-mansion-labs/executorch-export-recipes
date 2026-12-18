@@ -18,6 +18,11 @@ out=exports/d1_omni_600m/xnnpack
 uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --output-dir "$out"
 uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --variant 8da8w --output-dir "$out"
 uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --variant fp32 --output-dir "$out"
+
+for backend in coreml vulkan mlx; do
+  uv run --project "$model" --locked exporter export d1_omni_600m --backend "$backend" \
+    --output-dir "exports/d1_omni_600m/$backend"
+done
 ```
 
 By default the recipe fetches the pinned source files. For an offline export, set
@@ -25,10 +30,34 @@ By default the recipe fetches the pinned source files. For an offline export, se
 `model.safetensors` and `tokenizer.json` from that revision. The recipe checks the
 hash of each Python source file before importing it. All variants copy the same tokenizer.
 
-The quantized variants use dynamic int8 activations on the backbone and
+The quantized XNNPACK variants use dynamic int8 activations on the backbone and
 audio linear layers. The 8da8w variant uses per-channel int8 weights and
 8da4w uses int4 weights in groups of 32. The embedding, vision encoder,
 projector and decision head stay in FP32.
+
+## Backend selection
+
+| Backend | Decision backbone | Vision tower and projector | Audio |
+| --- | --- | --- | --- |
+| xnnpack | XNNPACK | XNNPACK FP32 | XNNPACK |
+| vulkan | XNNPACK 8da8w | Vulkan FP16 | XNNPACK 8da8w |
+| coreml | XNNPACK 8da8w | Core ML FP16 | XNNPACK 8da8w |
+| mlx | MLX 8-bit weights | Core ML FP16 | XNNPACK 8da8w |
+
+Link all the backends in the selected row. The Apple variants target iOS 18
+or newer. MLX requires a physical device and the matching Metal library.
+The MLX export checks the operator numbering against the native runtime.
+It uses groups of 64 for the linear and embedding weights. The decision
+head keeps its original weights.
+
+The Vulkan and Core ML defaults keep FP32 token embeddings. Add
+`--variant 8da8w_fp16_embedding` to store the table in FP16 and convert only
+the selected rows to FP32. This saves 128 MiB but changes some decisions.
+
+Only vision has a fixed input shape. The Vulkan graph folds attention scaling
+into the query projection and uses unmasked attention for the full crop.
+The MLX graph slices precomputed rotary tables and selects marker rows
+with `index_select`. This keeps the whole backbone in one delegate partition.
 
 ## Runtime contract
 
@@ -79,9 +108,9 @@ type and active option count.
 Choice (0) follows label order. Score (1) takes the expected zero-based level.
 Boolean (2, upstream `noul`) reads the second probability as P(true).
 
-## Verification
+## XNNPACK verification
 
-All three programs passed host checks of the embedded schema, method
+All three XNNPACK programs passed host checks of the embedded schema, method
 names, tensor shapes and data types. The host ran clips from 0.5 to 30
 seconds and a full 887-token prompt. A Galaxy S20+ arm64 release build
 also ran 8da8w on text, an image and audio up to 30 seconds. Repeating
@@ -100,9 +129,64 @@ quality on representative inputs before choosing confidence thresholds.
 | 8da8w | 176/238 | 5 |
 | 8da4w | 172/238 | 24 |
 
+## Exported files
+
 | Artifact | SHA-256 |
 | --- | --- |
 | d1_omni_multimodal_xnnpack_8da4w.pte | `d09cce1a8e174f87bfe2b5428048a2f72cf58cba3609239f6faf540e89975a59` |
 | d1_omni_multimodal_xnnpack_8da8w.pte | `550d4fbb12b8a69c0df6cadb73e4ea4d13863580c90918acfdcd8fc8dfdf5ceb` |
 | d1_omni_multimodal_xnnpack_fp32.pte | `53a01c033fb5d004514f69ab32c6a51a49bb1ba05dc8def74803fa4665b97f50` |
 | tokenizer.json | `1efc3a6609abf6b63b1f47188d139f3b59973a6a434dffe970a7261a51ed2711` |
+| d1_omni_multimodal_coreml_8da8w.pte | `3dcd2a27607ee6828ae296953407c281f039058438438731d1edfea8c8dc534d` |
+| d1_omni_multimodal_coreml_8da8w_fp16_embedding.pte | `5063570e9f665792c776e3d815719618012a08f17fe5e3c8fa7f108186d73914` |
+| d1_omni_multimodal_mlx_8w_coreml_vision.pte | `e4cd42db096d9a7587916e88c4a96d5fa97a05ca316901394e007b8b873b1019` |
+| d1_omni_multimodal_vulkan_8da8w.pte | `d5579142958ccbaa34d9b94006ec845863885031d93d0e539d7e52a37a851474` |
+| d1_omni_multimodal_vulkan_8da8w_fp16_embedding.pte | `2aa85e5cbcc318ed80417767ceb13c48069a12faabd214a28fff670a7080a8d7` |
+
+## Device results
+
+The native runner used the arm64 libraries from React Native ExecuTorch on
+a Galaxy S20+ (SM-G986B) and iPhone SE (3rd generation). It replayed the same
+238 labeled questions as the host test. Each time is the median across one
+modality, including the encoder and decision call. Inputs were pretokenized
+and media was already resized or decoded. Model loading, JS, tokenization
+and file reads are excluded.
+
+| Device and backend | Correct | Changed vs checkpoint | Text | Image | Audio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Galaxy S20+ / XNNPACK | 176/238 | 9 | 121 ms | 716 ms | 270 ms |
+| Galaxy S20+ / Vulkan | 177/238 | 8 | 126 ms | 697 ms | 272 ms |
+| Galaxy S20+ / Vulkan, FP16 embeddings | 175/238 | 11 | 127 ms | 662 ms | 272 ms |
+| iPhone SE 3 / XNNPACK | 176/238 | 9 | 129 ms | 783 ms | 303 ms |
+| iPhone SE 3 / Core ML | 177/238 | 8 | 135 ms | 224 ms | 265 ms |
+| iPhone SE 3 / Core ML, FP16 embeddings | 177/238 | 7 | 146 ms | 323 ms | 422 ms |
+| iPhone SE 3 / MLX + Core ML, 64 MiB cache | 181/238 | 0 | 79 ms | 150 ms | 283 ms |
+
+These runs share devices with other workloads. Some iOS runs resumed after
+interruption. Treat the timings as directional. The Android Vulkan default
+had a slower image p90 than XNNPACK (1,041 vs 752 ms). The iOS Core ML
+default reduced median vision encoding from 575 to 15 ms. The two
+XNNPACK device runs agreed on every answer. Four audio answers differed
+from host XNNPACK, even though the number correct stayed the same.
+
+### MLX memory and startup
+
+The MLX + Core ML program has one MLX partition for the backbone, one
+Core ML partition for vision and XNNPACK partitions for audio. It is
+experimental on memory-constrained devices. The program itself does
+**not** set the process-wide MLX allocator cache limit.
+
+With the default allocator settings, iOS terminated the runner with signal 9
+after 53 labeled cases. The last sample showed a 2,088 MiB physical footprint
+and 1,569 MiB in the MLX cache. The test runner then called
+`mlx::core::set_cache_limit(64 * 1024 * 1024)` before loading the same program.
+That run finished in one process. Its largest footprint sampled **after**
+a call was 642 MiB. Transient allocations during inference can be higher.
+This is a native test setting. Applications must configure it separately.
+
+Loading all three methods took 9.77 s on that run. Before the labeled cases,
+the runner executed four calls each for text, an image and a spoken command
+repeated to 2, 10 and 30 seconds. The median of the last three 30-second
+calls was 1.70 s. This checks length handling, not accuracy on long recordings.
+The 238 decisions matched the reference winners. Probabilities still differ,
+so evaluate any confidence threshold on representative data.

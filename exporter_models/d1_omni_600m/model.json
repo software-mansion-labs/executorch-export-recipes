@@ -1,5 +1,10 @@
 {
   "hf": "https://huggingface.co/LiquidAI/d1-omni-600M",
   "config": "{backend}/config.json",
-  "backends": ["xnnpack"]
+  "backends": [
+    "xnnpack",
+    "coreml",
+    "vulkan",
+    "mlx"
+  ]
 }
