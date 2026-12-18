@@ -13,7 +13,7 @@
             "kind": "range",
             "range": {
               "min": 2,
-              "max": 512,
+              "max": 887,
               "step": 1
             }
           }
@@ -31,7 +31,7 @@
             "kind": "range",
             "range": {
               "min": 2,
-              "max": 512,
+              "max": 887,
               "step": 1
             }
           }
@@ -85,7 +85,7 @@
           },
           {
             "kind": "constant",
-            "value": 64
+            "value": 375
           },
           {
             "kind": "constant",
@@ -174,7 +174,7 @@
           },
           {
             "kind": "constant",
-            "value": 64
+            "value": 375
           },
           {
             "kind": "constant",
@@ -196,8 +196,26 @@
             "value": 1
           },
           {
+            "kind": "range",
+            "range": {
+              "min": 7,
+              "max": 375,
+              "step": 1
+            }
+          },
+          {
             "kind": "constant",
-            "value": 32000
+            "value": 1280
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "int64",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
           }
         ]
       }
@@ -213,7 +231,7 @@
           },
           {
             "kind": "constant",
-            "value": 64
+            "value": 375
           },
           {
             "kind": "constant",

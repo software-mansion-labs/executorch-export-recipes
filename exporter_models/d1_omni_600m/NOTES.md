@@ -16,21 +16,24 @@ model=exporter_models/d1_omni_600m
 out=exports/d1_omni_600m/xnnpack
 
 uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --output-dir "$out"
+uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --variant 8da8w --output-dir "$out"
 uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --variant fp32 --output-dir "$out"
 ```
 
 By default the recipe fetches the pinned source files. For an offline export, set
 `D1_CHECKPOINT` to a directory containing `encoder.py`, `vision.py`, `audio.py`, `config.json`,
 `model.safetensors` and `tokenizer.json` from that revision. The recipe checks the
-hash of each Python source file before importing it. Both variants copy the same tokenizer.
+hash of each Python source file before importing it. All variants copy the same tokenizer.
 
-The default variant quantizes the backbone and audio linear layers with dynamic int8 activations
-and int4 weights in groups of 32. The embedding, vision encoder, projector and decision head stay in FP32.
+The quantized variants use dynamic int8 activations on the backbone and
+audio linear layers. The 8da8w variant uses per-channel int8 weights and
+8da4w uses int4 weights in groups of 32. The embedding, vision encoder,
+projector and decision head stay in FP32.
 
 ## Runtime contract
 
 One question per call. The embedded `get_model_schema` describes the dynamic
-sequence length S (2 to 512 tokens, including delimiters). The 512 in the
+sequence length S (2 to 887 tokens, including the media prefix and delimiters). The 887 in the
 configuration is the upper bound. The two masks are bytes, with 1 for valid
 entries.
 
@@ -40,11 +43,17 @@ then supply its output and the active prefix length to `forward`.
 | Method | Input | Active prefix length |
 | --- | --- | ---: |
 | `encode_vision` | FP32 RGB [1, 3, 256, 256], normalized with pixel / 127.5 − 1 | 64 |
-| `encode_audio` | FP32 mono PCM [1, 32000] at 16 kHz, padded with silence | 25 |
+| `encode_audio` | FP32 mono PCM [1, B, 1280] at 16 kHz and int64 sample count [1] | Up to 375 |
 
-Each method returns FP32 [1, 64, 1024]. Audio pads its last 39 slots
-so both encoders can share the same destination tensor. The vision path
-uses a single crop. The audio path processes two seconds of audio.
+Both methods return FP32 [1, 375, 1024]. Only the active prefix is used.
+The vision path uses a single crop. The audio path accepts up to 30 seconds.
+
+1. Reject an empty clip or more than 480,000 samples. Pad a clip shorter than
+   8,000 samples to half a second. Let N be this sample count.
+2. Round up to B = ceil(N / 1280) blocks. Pad the last block with zeros and
+   pass N separately to exclude that extra padding from mel normalization.
+3. Compute the active prefix as ceil(floor(N / 160) / 8). One trailing
+   partial mel frame can make this smaller than B.
 
 ### Forward
 
@@ -55,11 +64,11 @@ uses a single crop. The audio path processes two seconds of audio.
 | Option marker positions | 1 × 32 | int64 |
 | Active option mask | 1 × 32 | uint8 |
 | Question type | 1 | int64 |
-| Media embeddings | 1 × 64 × 1024 | float32 |
+| Media embeddings | 1 × 375 × 1024 | float32 |
 | Active prefix length | 1 | int64 |
 
 Use the checkpoint's [prompt formatter](https://huggingface.co/LiquidAI/d1-omni-600M/blob/02b55d7076f15129e59ab3f94783f32c4b088674/prompt.py)
-with `max_len=512 - prefix_length` and the matching modality. Prepend
+with `max_len=887 - prefix_length` and the matching modality. Prepend
 one placeholder ID per active media slot. Mark those positions valid and
 offset every active marker by the prefix length. Fill unused positions with zero. The head gathers all slots
 before masking them, so even unused indices must be in bounds.
@@ -72,25 +81,28 @@ Boolean (2, upstream `noul`) reads the second probability as P(true).
 
 ## Verification
 
-Both XNNPACK variants passed host checks of `get_model_schema` and the
-method names, input/output counts, shapes and dtypes. The execution plans
-contain 139 XNNPACK partitions for the backbone, 50 for vision and 146 for
-audio. These counts do not measure time spent in the delegate.
+All three programs passed host checks of the embedded schema, method
+names, tensor shapes and data types. The host ran clips from 0.5 to 30
+seconds and a full 887-token prompt. A Galaxy S20+ arm64 release build
+also ran 8da8w on text, an image and audio up to 30 seconds. Repeating
+the first text and audio inputs after the longest clip reproduced their
+probabilities exactly.
 
-Each variant reproduced the logits of its previous text-only export exactly
-on nine inputs covering choice, boolean, score, escaped delimiters, a full
-512-token prompt and 32 options. The FP32 and 8da4w winners differed on
-the synthetic 32-choice prompt.
+The host comparison used the same 95 text, 74 image and 69 two-second
+audio questions at each precision. The checkpoint answered 181 of 238
+correctly. For ordered scales this comparison counts the most likely
+level. The set includes synthetic scenes and repeated commands, so check
+quality on representative inputs before choosing confidence thresholds.
 
-With the question “What color is the image?” and options red, green and
-blue, FP32 classified all three solid RGB test images correctly. The 8da4w
-model classified red and green correctly but selected green for blue.
-Both variants selected volume for a synthetic recording of “Please turn
-the volume up” padded to two seconds. Check quality on representative
-inputs before setting confidence thresholds.
+| Precision | Correct | Top answers changed from checkpoint |
+| --- | ---: | ---: |
+| fp32 | 181/238 | 0 |
+| 8da8w | 176/238 | 5 |
+| 8da4w | 172/238 | 24 |
 
 | Artifact | SHA-256 |
 | --- | --- |
-| d1_omni_multimodal_xnnpack_8da4w.pte | `1185d8f8a7d3cded8e573a2ef666d8e4973a202d8aa7dd8c5393d60a9a89d1c1` |
-| d1_omni_multimodal_xnnpack_fp32.pte | `8ac408d76643f02378230094f70ead4c5e99d24e69d3d9d532a32add6aea829e` |
+| d1_omni_multimodal_xnnpack_8da4w.pte | `d09cce1a8e174f87bfe2b5428048a2f72cf58cba3609239f6faf540e89975a59` |
+| d1_omni_multimodal_xnnpack_8da8w.pte | `550d4fbb12b8a69c0df6cadb73e4ea4d13863580c90918acfdcd8fc8dfdf5ceb` |
+| d1_omni_multimodal_xnnpack_fp32.pte | `53a01c033fb5d004514f69ab32c6a51a49bb1ba05dc8def74803fa4665b97f50` |
 | tokenizer.json | `1efc3a6609abf6b63b1f47188d139f3b59973a6a434dffe970a7261a51ed2711` |

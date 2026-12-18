@@ -32,8 +32,10 @@ SOURCE_HASHES = {
     "vision": "43ad71029f82e20fd26b97574627773d47639d7a3742c8b04fe5bf55f41c4c28",
     "audio": "c5ff09d52d6a079e79d0505c89dbd0582ba2bc9abf2b26595d8d5b1d0c347bdf",
 }
-MEDIA_SLOTS = 64
-AUDIO_SLOTS = 25
+MEDIA_SLOTS = 375
+SAMPLES_PER_SLOT = 1280
+FRAME_HOP = 160
+MAX_SEQUENCE = 512 + MEDIA_SLOTS
 HIDDEN_SIZE = 1024
 
 
@@ -95,7 +97,33 @@ class Image(nn.Module):
         for layer in tower.encoder.layers:
             h = layer(h, None)
         h = tower.post_layernorm(h)
-        return self.vision.projector(h.reshape(1, 16, 16, 768))
+        features = self.vision.projector(h.reshape(1, 16, 16, 768))
+        return F.pad(features, (0, 0, 0, MEDIA_SLOTS - features.shape[1]))
+
+
+def relative_attention(layer, x, pos_emb, mask):
+    """Gather relative logits directly so the export can vary the sequence length."""
+    batch, length, _ = x.shape
+    shape = (batch, length, layer.h, layer.d_k)
+    query = layer.linear_q(x).view(shape)
+    key = layer.linear_k(x).view(shape).transpose(1, 2)
+    value = layer.linear_v(x).view(shape).transpose(1, 2)
+    positions = (
+        layer.linear_pos(pos_emb).view(1, -1, layer.h, layer.d_k).transpose(1, 2)
+    )
+
+    content = (query + layer.pos_bias_u).transpose(1, 2) @ key.transpose(-2, -1)
+    relative = (query + layer.pos_bias_v).transpose(1, 2) @ positions.transpose(-2, -1)
+    idx = torch.arange(length)
+    offsets = length - 1 - idx[:, None] + idx[None, :]
+    shifted = relative.gather(-1, offsets.expand_as(content))
+
+    scores = (content + shifted) / (layer.d_k**0.5)
+    scores = scores.masked_fill(mask[:, None], -10000.0)
+    weights = scores.softmax(-1).masked_fill(mask[:, None], 0.0)
+    return layer.linear_out(
+        (weights @ value).transpose(1, 2).reshape(batch, length, -1)
+    )
 
 
 class Speech(nn.Module):
@@ -105,6 +133,7 @@ class Speech(nn.Module):
         super().__init__()
         audio = load_source("audio")
         self.audio = audio.Audio(cfg["audio_config"], HIDDEN_SIZE)
+        audio.RelPositionAttention.forward = relative_attention
 
         # Express a 512-point real FFT as a convolution for XNNPACK.
         window = F.pad(torch.hann_window(400, periodic=False), (56, 56))
@@ -114,25 +143,47 @@ class Speech(nn.Module):
         )
         self.register_buffer("bank", torch.from_numpy(audio.slaney_filterbank())[None])
 
-    def forward(self, wave):
+        positions = self.audio.encoder.pos_emb(MEDIA_SLOTS, "cpu")
+        self.register_buffer("positions", positions, persistent=False)
+
+    def forward(self, blocks, sample_count):
+        wave = blocks.flatten(1)
+        frames = sample_count // FRAME_HOP
+
+        # Do not let the pre-emphasis filter turn the first padded sample into a spike.
         x = torch.cat([wave[:, :1], wave[:, 1:] - 0.97 * wave[:, :-1]], 1)
-        real, imag = F.conv1d(x[:, None], self.kernel, stride=160, padding=256).chunk(
-            2, dim=1
+        x = x.masked_fill(
+            torch.arange(wave.shape[1])[None] >= sample_count[:, None], 0.0
         )
+        real, imag = F.conv1d(
+            x[:, None], self.kernel, stride=FRAME_HOP, padding=256
+        ).chunk(2, dim=1)
         power = real.square() + imag.square()
+        mel = torch.log(self.bank @ power[:, :, :-1] + 2**-24)
 
-        # The centered transform yields 201 frames. D1 normalizes the first
-        # 200, then pads one frame before running the audio encoder.
-        mel = torch.log(self.bank @ power[:, :, :200] + 2**-24)
-        centered = mel - mel.mean(-1, keepdim=True)
-        std = torch.sqrt(centered.square().sum(-1, keepdim=True) / 199)
-        norm = F.pad(centered / (std + 1e-5), (0, 1))
-        hidden, _ = self.audio.encoder(norm, torch.tensor([200]))
-        embeddings = self.audio.residual(self.audio.adapter(hidden[:, :AUDIO_SLOTS]))
-        return F.pad(embeddings, (0, 0, 0, MEDIA_SLOTS - AUDIO_SLOTS))
+        # Only the original samples contribute to per-channel statistics.
+        invalid = torch.arange(mel.shape[-1])[None, None] >= frames[:, None, None]
+        count = frames.float()[:, None, None]
+        mean = mel.masked_fill(invalid, 0.0).sum(-1, keepdim=True) / count
+        centered = (mel - mean).masked_fill(invalid, 0.0)
+        std = torch.sqrt(centered.square().sum(-1, keepdim=True) / (count - 1))
+        norm = centered / (std + 1e-5)
+
+        encoder = self.audio.encoder
+        hidden, lengths = encoder.pre_encode(norm.transpose(1, 2), frames)
+        t = hidden.shape[1]
+        valid = torch.arange(t)[None] < lengths[:, None]
+        mask = ~(valid[:, None, :] & valid[:, :, None])
+        positions = self.positions[:, MEDIA_SLOTS - t : MEDIA_SLOTS + t - 1]
+        for layer in encoder.layers:
+            hidden = layer(hidden, positions, mask, ~valid)
+
+        features = self.audio.residual(self.audio.adapter(hidden))
+        padding = features.new_zeros(1, MEDIA_SLOTS, HIDDEN_SIZE)
+        return torch.cat([features, padding], dim=1)[:, :MEDIA_SLOTS]
 
 
-def trace_methods(quantized):
+def trace_methods(precision):
     """Trace three entry points into a single mandatory multimodal program."""
     cfg = json.loads(source("config.json").read_text())
     with torch.device("meta"):
@@ -151,35 +202,41 @@ def trace_methods(quantized):
             model.load_state_dict(state, assign=True)
             model.eval().float()
 
-    if quantized:
+    if precision != "fp32":
         from executorch.extension.llm.export.quantize import quantize_model_
 
         # Keep vision in FP32. Quantizing the projector and tower changed color decisions.
         for module in (decision.encoder, speech.audio):
-            quantize_model_(module, qlinear_config="8da4w", qlinear_group_size=32)
+            quantize_model_(module, qlinear_config=precision)
 
     ids = torch.arange(96).unsqueeze(0)
-    positions = torch.arange(32).unsqueeze(0) + MEDIA_SLOTS
+    positions = torch.arange(32).unsqueeze(0) + 64
     inputs = (
         ids,
         (ids >= 0).byte(),
         positions,
-        (positions < MEDIA_SLOTS + 3).byte(),
+        (positions < 67).byte(),
         torch.zeros(1, dtype=torch.long),
         torch.zeros(1, MEDIA_SLOTS, HIDDEN_SIZE),
-        torch.tensor([MEDIA_SLOTS]),
+        torch.tensor([64]),
     )
-    length = torch.export.Dim("tokens", min=2, max=512)
+    length = torch.export.Dim("tokens", min=2, max=MAX_SEQUENCE)
     shapes = ({1: length}, {1: length}, {}, {}, {}, {}, {})
     pixels = torch.zeros(1, 3, 256, 256)
-    wave = torch.zeros(1, 32000)
+    blocks = torch.zeros(1, 25, SAMPLES_PER_SLOT)
+    audio_length = torch.export.Dim("audio_slots", min=7, max=MEDIA_SLOTS)
 
     return {
         "forward": torch.export.export(
             decision, inputs, dynamic_shapes=shapes, strict=True
         ),
         "encode_vision": torch.export.export(image, (pixels,), strict=True),
-        "encode_audio": torch.export.export(speech, (wave,), strict=True),
+        "encode_audio": torch.export.export(
+            speech,
+            (blocks, torch.tensor([32000])),
+            dynamic_shapes=({1: audio_length}, {}),
+            strict=True,
+        ),
     }
 
 
@@ -194,7 +251,7 @@ def export(config: dict, out_dir: str) -> str:
     fastpath = torch.backends.mha.get_fastpath_enabled()
     try:
         torch.backends.mha.set_fastpath_enabled(False)
-        methods = trace_methods(config["variant"]["quantized"])
+        methods = trace_methods(config["variant"]["precision"])
     finally:
         torch.backends.mha.set_fastpath_enabled(fastpath)
 
