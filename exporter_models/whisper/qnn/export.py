@@ -79,6 +79,34 @@ def _soc_for(file_name: str) -> str:
     return _HEXAGON_SOC[version]
 
 
+def _static_qnn_partitioner_cls():
+    from executorch.backends.qualcomm.partition.qnn_partitioner import QnnPartitioner
+
+    class _StaticQnnPartitioner(QnnPartitioner):
+        """Keeps ops whole for the HTP only where their shapes are static.
+
+        ET 1.6 asks to keep ``aten.matmul`` undecomposed. The mel preprocessor's
+        matmul has the dynamic audio length, so QNN rejects it, and XNNPACK,
+        which takes the preprocessor, only accepts it decomposed.
+        """
+
+        def ops_to_not_decompose(self, ep):
+            ops, keep = super().ops_to_not_decompose(ep)
+
+            def static_only(node):
+                for arg in node.all_input_nodes:
+                    val = arg.meta.get("val")
+                    if hasattr(val, "shape") and any(
+                        isinstance(d, torch.SymInt) for d in val.shape
+                    ):
+                        return False
+                return keep(node) if keep else True
+
+            return ops, static_only
+
+    return _StaticQnnPartitioner
+
+
 def export(config: dict, out_dir: str) -> str:
     # Checked before the imports below: without the SDK those fail deep in the
     # QNN AOT chain with an unrelated-looking error.
@@ -88,7 +116,7 @@ def export(config: dict, out_dir: str) -> str:
             "AI Engine Direct SDK (see skills/backends/qnn)."
         )
 
-    from executorch.backends.qualcomm.partition.qnn_partitioner import QnnPartitioner
+    _StaticQnnPartitioner = _static_qnn_partitioner_cls()
     from executorch.backends.qualcomm.serialization.qc_schema import QcomChipset
     from executorch.backends.qualcomm.utils.utils import (
         QnnManagerContext,
@@ -214,7 +242,7 @@ def export(config: dict, out_dir: str) -> str:
                 "decode": [],
             },
             partitioner={
-                "encode": [QnnPartitioner(compiler_specs), XnnpackPartitioner()],
+                "encode": [_StaticQnnPartitioner(compiler_specs), XnnpackPartitioner()],
                 "decode": [XnnpackPartitioner()],
             },
             compile_config=qnn_edge_config(),
