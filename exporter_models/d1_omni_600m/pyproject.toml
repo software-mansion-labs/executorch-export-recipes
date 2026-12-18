@@ -8,6 +8,9 @@ dependencies = [
     "executorch==1.4.1",
     "safetensors==0.8.0",
     "tokenizers==0.22.2",
+    "transformers==5.14.1",
+    "torchvision==0.29.0",
+    "pillow>=12.3.0",
 ]
 
 [tool.uv]

@@ -74,6 +74,34 @@
             "value": 1
           }
         ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 64
+          },
+          {
+            "kind": "constant",
+            "value": 1024
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "int64",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          }
+        ]
       }
     ],
     "outputs": [
@@ -109,5 +137,91 @@
         ]
       }
     ]
+  },
+  "encode_vision": {
+    "inputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 3
+          },
+          {
+            "kind": "constant",
+            "value": 256
+          },
+          {
+            "kind": "constant",
+            "value": 256
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 64
+          },
+          {
+            "kind": "constant",
+            "value": 1024
+          }
+        ]
+      }
+    ],
+    "runtimeConstraints": []
+  },
+  "encode_audio": {
+    "inputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 32000
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 64
+          },
+          {
+            "kind": "constant",
+            "value": 1024
+          }
+        ]
+      }
+    ],
+    "runtimeConstraints": []
   }
 }
