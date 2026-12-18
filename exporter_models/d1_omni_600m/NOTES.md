@@ -37,6 +37,10 @@ projector and decision head stay in FP32.
 
 ## Backend selection
 
+The [published programs](https://huggingface.co/software-mansion/d1-omni-600M-ExecuTorch/tree/v1.1.0-dev)
+use XNNPACK 8da8w on Android and MLX with Core ML vision on physical iOS
+devices with a bounded MLX cache. The other exports are for comparison.
+
 | Backend | Decision backbone | Vision tower and projector | Audio |
 | --- | --- | --- | --- |
 | xnnpack | XNNPACK | XNNPACK FP32 | XNNPACK |
@@ -134,12 +138,12 @@ quality on representative inputs before choosing confidence thresholds.
 | Artifact | SHA-256 |
 | --- | --- |
 | d1_omni_multimodal_xnnpack_8da4w.pte | `d09cce1a8e174f87bfe2b5428048a2f72cf58cba3609239f6faf540e89975a59` |
-| d1_omni_multimodal_xnnpack_8da8w.pte | `550d4fbb12b8a69c0df6cadb73e4ea4d13863580c90918acfdcd8fc8dfdf5ceb` |
+| d1_omni_600m_xnnpack_8da8w.pte | `550d4fbb12b8a69c0df6cadb73e4ea4d13863580c90918acfdcd8fc8dfdf5ceb` |
 | d1_omni_multimodal_xnnpack_fp32.pte | `53a01c033fb5d004514f69ab32c6a51a49bb1ba05dc8def74803fa4665b97f50` |
 | tokenizer.json | `1efc3a6609abf6b63b1f47188d139f3b59973a6a434dffe970a7261a51ed2711` |
 | d1_omni_multimodal_coreml_8da8w.pte | `3dcd2a27607ee6828ae296953407c281f039058438438731d1edfea8c8dc534d` |
 | d1_omni_multimodal_coreml_8da8w_fp16_embedding.pte | `5063570e9f665792c776e3d815719618012a08f17fe5e3c8fa7f108186d73914` |
-| d1_omni_multimodal_mlx_8w_coreml_vision.pte | `e4cd42db096d9a7587916e88c4a96d5fa97a05ca316901394e007b8b873b1019` |
+| d1_omni_600m_coreml_mlx_int8.pte | `e4cd42db096d9a7587916e88c4a96d5fa97a05ca316901394e007b8b873b1019` |
 | d1_omni_multimodal_vulkan_8da8w.pte | `d5579142958ccbaa34d9b94006ec845863885031d93d0e539d7e52a37a851474` |
 | d1_omni_multimodal_vulkan_8da8w_fp16_embedding.pte | `2aa85e5cbcc318ed80417767ceb13c48069a12faabd214a28fff670a7080a8d7` |
 
@@ -161,6 +165,7 @@ and file reads are excluded.
 | iPhone SE 3 / Core ML | 177/238 | 8 | 135 ms | 224 ms | 265 ms |
 | iPhone SE 3 / Core ML, FP16 embeddings | 177/238 | 7 | 146 ms | 323 ms | 422 ms |
 | iPhone SE 3 / MLX + Core ML, 64 MiB cache | 181/238 | 0 | 79 ms | 150 ms | 283 ms |
+| iPhone SE 3 / MLX + Core ML, 256 MiB cache | 181/238 | 0 | 71 ms | 117 ms | 171 ms |
 
 These runs share devices with other workloads. Some iOS runs resumed after
 interruption. Treat the timings as directional. The Android Vulkan default
@@ -173,10 +178,21 @@ from host XNNPACK, even though the number correct stayed the same.
 
 The MLX + Core ML program has one MLX partition for the backbone, one
 Core ML partition for vision and XNNPACK partitions for audio. It is
-experimental on memory-constrained devices. The program itself does
-**not** set the process-wide MLX allocator cache limit.
+important to limit the MLX cache in the runtime. The program cannot set
+the process-wide allocator limit.
 
-With the default allocator settings, iOS terminated the runner with signal 9
+The native runner used the cache function from
+[React Native ExecuTorch #1718](https://github.com/software-mansion/react-native-executorch/pull/1718/commits/387e02d9d68ebb01dd8a8136ca3c1426f751cdfb)
+with native libraries 1.0.4. It set `cache_limit_bytes` to 256 MiB through
+the MLX backend before loading the program. All 20 warmup calls and 238
+labeled calls completed in one process. The largest physical footprint
+sampled after a call was 829 MiB and the last was 753 MiB. The largest
+cache sample was 258 MiB. The recorded logits matched the 64 MiB run.
+Loading took 7.41 s and the first text inference took another 3.81 s.
+The runtimes differed between runs, so timing differences cannot be
+attributed to the cache size alone.
+
+In an earlier run with the default allocator settings, iOS terminated the runner with signal 9
 after 53 labeled cases. The last sample showed a 2,088 MiB physical footprint
 and 1,569 MiB in the MLX cache. The test runner then called
 `mlx::core::set_cache_limit(64 * 1024 * 1024)` before loading the same program.

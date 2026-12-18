@@ -1,5 +1,5 @@
 {
-  "hf": "https://huggingface.co/LiquidAI/d1-omni-600M",
+  "hf": "https://huggingface.co/software-mansion/d1-omni-600M-ExecuTorch",
   "config": "{backend}/config.json",
   "backends": [
     "xnnpack",

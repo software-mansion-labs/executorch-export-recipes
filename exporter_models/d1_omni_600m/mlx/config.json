@@ -9,8 +9,8 @@
   "tokenizer": "tokenizer.json",
   "variants": [
     {
-      "file": "d1_omni_multimodal_mlx_8w_coreml_vision.pte",
-      "precision": "8w_coreml_vision",
+      "file": "d1_omni_600m_coreml_mlx_int8.pte",
+      "precision": "int8",
       "quantized": true,
       "default": true,
       "methods": {
