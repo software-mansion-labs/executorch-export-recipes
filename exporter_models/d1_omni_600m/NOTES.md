@@ -16,7 +16,7 @@ model=exporter_models/d1_omni_600m
 out=exports/d1_omni_600m/xnnpack
 
 uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --output-dir "$out"
-uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --variant 8da8w --output-dir "$out"
+uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --variant 8da4w --output-dir "$out"
 uv run --project "$model" --locked exporter export d1_omni_600m --backend xnnpack --variant fp32 --output-dir "$out"
 
 for backend in coreml vulkan mlx; do
@@ -31,7 +31,7 @@ By default the recipe fetches the pinned source files. For an offline export, se
 hash of each Python source file before importing it. All variants copy the same tokenizer.
 
 The quantized XNNPACK variants use dynamic int8 activations on the backbone and
-audio linear layers. The 8da8w variant uses per-channel int8 weights and
+audio linear layers. The default 8da8w variant uses per-channel int8 weights and
 8da4w uses int4 weights in groups of 32. The embedding, vision encoder,
 projector and decision head stay in FP32.
 
