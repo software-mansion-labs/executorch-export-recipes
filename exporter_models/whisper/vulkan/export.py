@@ -186,11 +186,13 @@ class _DecoderWrapper(torch.nn.Module):
         self._n_head = n_head
         self._n_audio_ctx = n_audio_ctx
         self.projection = projection
+        # Read here: a quantized token_embedding has no embedding_dim.
+        self._n_state = decoder.token_embedding.embedding_dim
 
     def forward(self, tokens, positions, cross_kv):
         decoder = self.decoder
         n_head, n_ctx = self._n_head, self._n_audio_ctx
-        n_state = decoder.token_embedding.embedding_dim
+        n_state = self._n_state
         head_dim = n_state // n_head
         scale = head_dim**-0.25
 
@@ -218,6 +220,29 @@ class _DecoderWrapper(torch.nn.Module):
             x = x + block.mlp(block.mlp_ln(x))
 
         return self.projection(decoder.ln(x)).float()
+
+
+def _quantize_token_embedding(decoder_wrapper, spec):
+    """Weight-only int8/int4 token-embedding lookup (embedding_byte/embedding_4bit).
+
+    The logit head is already its own copy (``_OutputProjection``), so this
+    touches only the lookup, which reads one row per step but is a full fp32
+    vocab x d_model table in the file: 80 MB at tiny, half of the int8 .pte.
+    """
+    if not spec:
+        return decoder_wrapper
+    from executorch.examples.models.llama.source_transformation.quantize import (
+        EmbeddingQuantHandler,
+    )
+
+    bits = {"int8": 8, "int4": 4}[spec]
+    return EmbeddingQuantHandler(
+        decoder_wrapper,
+        bitwidth=bits,
+        group_size=None,
+        packed=bits == 4,
+        precision=torch.float32,
+    ).quantized_model()
 
 
 def export(config: dict, out_dir: str) -> str:
@@ -294,6 +319,9 @@ def export(config: dict, out_dir: str) -> str:
     decoder_wrapper = _DecoderWrapper(
         decoder, model.dims.n_text_head, model.dims.n_audio_ctx, projection
     ).eval()
+    decoder_wrapper = _quantize_token_embedding(
+        decoder_wrapper, config["variant"].get("embedding_quantize")
+    )
 
     n_cross_state = model.dims.n_text_layer * 2 * model.dims.n_audio_state
 
