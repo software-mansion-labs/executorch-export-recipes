@@ -295,12 +295,15 @@ def _quantize_position_embedding_table(model):
     import types
 
     def _position_embeddings_int8(self, pixel_position_ids, padding_positions):
-        table = self._pet_int8.float() * self._pet_scale
+        # Gather the int8 rows and their scales instead of one_hot @ table. At
+        # 672x960 the one_hot is (1, 2, 2520, 10240): 413 MB as int64 plus
+        # 206 MB as fp32, all live at once in MLX's lazy graph. Same values.
         clamped = pixel_position_ids.clamp(min=0)
-        one_hot = torch.nn.functional.one_hot(clamped, num_classes=table.shape[1])
-        one_hot = one_hot.permute(0, 2, 1, 3).float()
-        pos_emb = one_hot @ table
-        pos_emb = pos_emb.sum(dim=1)
+        pos_emb = None
+        for axis in range(self._pet_int8.shape[0]):
+            idx = clamped[..., axis]
+            rows = self._pet_int8[axis][idx].float() * self._pet_scale[axis][idx]
+            pos_emb = rows if pos_emb is None else pos_emb + rows
         return torch.where(padding_positions.unsqueeze(-1), 0.0, pos_emb)
 
     model.patch_embedder._position_embeddings = types.MethodType(
