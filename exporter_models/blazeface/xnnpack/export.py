@@ -22,7 +22,7 @@ def _load_blazeface():
 
 
 class _BlazeFaceDecoded(nn.Module):
-    """Back model (256x256, 896 anchors) with anchor-decoding math baked in.
+    """BlazeFace (896 anchors) with anchor-decoding math baked in.
     Returns (boxes[896,4] xyxy, scores[896], keypoints[896,6,3])."""
 
     def __init__(self, model, anchors):
@@ -64,17 +64,13 @@ class _BlazeFaceDecoded(nn.Module):
 
 
 def export(config: dict, out_dir: str) -> str:
-    import numpy as np
     from torch.export import export as torch_export
 
     bf = _load_blazeface()
     variant = config["variant"]
     shape = tuple(variant["methods"]["forward"]["inputs"][0]["shape"])
 
-    eager = bf.BlazeFace(back_model=True)
-    eager.load_weights(str(_PKG / "blazefaceback.pth"))
-    eager.eval()
-    anchors = torch.tensor(np.load(str(_PKG / "anchorsback.npy")), dtype=torch.float32)
+    eager, anchors = bf.load_detector(config.get("size"))
     model = _BlazeFaceDecoded(eager, anchors).eval()
 
     inputs = (torch.randn(*shape, dtype=torch.float32),)
