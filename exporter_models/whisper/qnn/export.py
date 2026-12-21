@@ -242,7 +242,15 @@ def export(config: dict, out_dir: str) -> str:
                 "decode": [],
             },
             partitioner={
-                "encode": [_StaticQnnPartitioner(compiler_specs), XnnpackPartitioner()],
+                # The K/V concat stays on the CPU: QAIRT 2.51 compiles a
+                # graph output this large (>~3.4M elements) into one that
+                # crashes the HTP at run time (err 1007; 2.47 was fine).
+                "encode": [
+                    _StaticQnnPartitioner(
+                        compiler_specs, skip_node_op_set={"aten.cat.default"}
+                    ),
+                    XnnpackPartitioner(),
+                ],
                 "decode": [XnnpackPartitioner()],
             },
             compile_config=qnn_edge_config(),
