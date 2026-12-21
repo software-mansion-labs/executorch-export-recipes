@@ -68,6 +68,7 @@ cannot be exported. Current partial matrices are:
 
 | Model | Backend | Sizes with local configs |
 | --- | --- | --- |
+| `blazeface` | Vulkan | `back` (XNNPACK also covers `short`) |
 | `kokoro` | XNNPACK / MLX | `standard` (CoreML also covers `polish` and `german`) |
 | `lfm2_5_text` | Vulkan | `2_6b` |
 | `qwen3` | Vulkan | `0_6b` |

@@ -10,15 +10,13 @@ per box. Supply NCHW RGB floats in [-1, 1] and apply weighted NMS externally.
 Run from the repository root on Apple silicon. The short model has its own
 Python 3.11 lock because ExecuTorch 1.6.0 needs Python 3.11 or newer. The
 harness still targets Python 3.10, so import its source via PYTHONPATH.
-The 1.6.0 release wheel produced both programs tested with RNE on Android.
+BlazeFace Short ships only on XNNPACK. Vulkan remains available for `back`.
 The older environment pins in this directory and in `vulkan/` apply to `back`.
 
 ```sh
-for backend in xnnpack vulkan; do
-  PYTHONPATH=src uv run --locked --project exporter_models/blazeface/short \
-    python -m exporter.cli export blazeface --size short --backend "$backend" \
-    --output-dir "exports/blazeface/$backend"
-done
+PYTHONPATH=src uv run --locked --project exporter_models/blazeface/short \
+  python -m exporter.cli export blazeface --size short --backend xnnpack \
+  --output-dir exports/blazeface/xnnpack
 ```
 
 The loader checks the SHA-256 of Google's [MediaPipe BlazeFace Short Range FP16 v1](https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite)
@@ -35,23 +33,32 @@ Published with PyTorch 2.15.0 and ExecuTorch 1.6.0 at `v1.1.0-dev`.
 | Backend | SHA-256 | Delegate partitions | Median forward |
 | --- | --- | ---: | ---: |
 | XNNPACK FP32 | `116e7bd51e41ec0910bc89b9bf2ec64fd63befcb7927b7400f75f2e1d12c1915` | 3 | 1.54 ms |
-| Vulkan FP16 | `2c61ce8da8f6849af6e0453e8a9a3ae5471f4998a3c37d264fb8a4d87350bc08` | 1 | 4.12 ms |
 
-Measured native forward on a Galaxy S20+ 5G (Exynos 990, Mali-G77, Android 13)
-with RNE's ExecuTorch 1.6.0 libraries. Each figure is the median of three
-interleaved runs with 20 warm-ups and 100 timed calls per run. Preprocessing
-and NMS are excluded. Vulkan timings varied with device state.
-
-Compared [three sample images](https://github.com/hollance/BlazeFace-PyTorch/tree/852bfd8e3d44ed6775761105bdcead4ef389a538)
+The XNNPACK file matched decoded LiteRT on all 896 boxes and landmark
+coordinates, with a maximum confidence difference below 7e-8. Inputs were
+the [three sample images](https://github.com/hollance/BlazeFace-PyTorch/tree/852bfd8e3d44ed6775761105bdcead4ef389a538)
 (`1face.png`, `3faces.png`, `4faces.png`), a mirror of the first image and
-two constant inputs (0 and -1). All inputs were resized directly to 128×128
-to isolate the model. Android XNNPACK matched the host XNNPACK outputs
-exactly. Against decoded LiteRT, box and landmark coordinates matched and
-score error was below 7e-8. Both Android backends agreed on every threshold
-decision at 0.5 and 0.75. For anchors scoring at least 0.5, Vulkan differed
-from XNNPACK by at most 0.050 px for boxes and 0.039 px for landmarks.
-Rejected anchors could differ substantially (up to 163 px on black input).
-These checks cover conversion fidelity on six inputs, not task accuracy.
+two constant inputs (0 and -1). On a Galaxy S20+ 5G and an iPhone SE
+(3rd generation), native XNNPACK output matched the host byte for byte.
+Native forward on the Galaxy took 1.54 ms, compared with 1.52 ms on the SE.
 
-A separate Core ML FP16 experiment ran on macOS. iPhone validation is
-pending. Only XNNPACK and Vulkan are published.
+## React Native results
+
+Median milliseconds per awaited `useKeypointDetector().detectKeypoints` call
+in a release app with React Native 0.86.3 and RNE 1.1 development sources.
+The same input buffer was reused. The 640×480 sample centers a 480×480
+resize of the first image on gray. Timings include worklet dispatch,
+letterboxing, normalization, inference, weighted NMS and coordinate scaling.
+Each cell reports the median of three run medians, with 20 warm-ups and
+100 timed calls per run.
+
+| Device | XNNPACK 128×128 input | XNNPACK 640×480 input |
+| --- | ---: | ---: |
+| Galaxy S20+ 5G (Exynos 990) | 3.03 | 4.48 |
+| iPhone SE (3rd generation) | 1.74 | 1.93 |
+
+The two devices returned identical boxes, scores and six landmarks across
+seven inputs. Both constant images produced no detections. This checks
+conversion and integration on a small sample, not detection accuracy.
+An experimental Vulkan build took 22.16 and 24.15 ms respectively on the
+Galaxy. It was excluded from the release.

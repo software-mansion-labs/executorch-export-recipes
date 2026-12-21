@@ -22,7 +22,7 @@ def _load_blazeface():
 
 
 class _BlazeFaceDecoded(nn.Module):
-    """BlazeFace (896 anchors) with anchor-decoding math baked in.
+    """Back model (256x256, 896 anchors) with anchor-decoding math baked in.
     Returns (boxes[896,4] xyxy, scores[896], keypoints[896,6,3])."""
 
     def __init__(self, model, anchors):
@@ -64,13 +64,17 @@ class _BlazeFaceDecoded(nn.Module):
 
 
 def export(config: dict, out_dir: str) -> str:
+    import numpy as np
     from torch.export import export as torch_export
 
     bf = _load_blazeface()
     variant = config["variant"]
     shape = tuple(variant["methods"]["forward"]["inputs"][0]["shape"])
 
-    eager, anchors = bf.load_detector(config.get("size"))
+    eager = bf.BlazeFace(back_model=True)
+    eager.load_weights(str(_PKG / "blazefaceback.pth"))
+    eager.eval()
+    anchors = torch.tensor(np.load(str(_PKG / "anchorsback.npy")), dtype=torch.float32)
     model = _BlazeFaceDecoded(eager, anchors).eval()
 
     inputs = (torch.randn(*shape, dtype=torch.float32),)
@@ -81,7 +85,7 @@ def export(config: dict, out_dir: str) -> str:
     )
     from executorch.exir import to_edge_transform_and_lower
 
-    # For the back model, FP16 costs 0.18 px on a 256 px image and buys 1.84x on Adreno 840 /
+    # fp16. It costs 0.18 px on a 256 px image and buys 1.84x on Adreno 840 /
     # 2.19x on Mali-G76 against the shipped XNNPACK fp32 build, which is the
     # only baseline this model has. Partition is 1 delegate, 0 CPU calls.
     program = to_edge_transform_and_lower(
