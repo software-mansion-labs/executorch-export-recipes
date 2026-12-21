@@ -13,12 +13,12 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 PATCH_SIZE = 16
-VIS_H = 448
-VIS_W = 640
-VIS_NY = VIS_H // PATCH_SIZE  # 28
-VIS_NX = VIS_W // PATCH_SIZE  # 40
-NUM_PATCHES = VIS_NY * VIS_NX  # 1120
-SOFT_TOKENS = 280  # pooled 2x2 by positions
+VIS_H = 672
+VIS_W = 960
+VIS_NY = VIS_H // PATCH_SIZE  # 42
+VIS_NX = VIS_W // PATCH_SIZE  # 60
+NUM_PATCHES = VIS_NY * VIS_NX  # 2520
+SOFT_TOKENS = 280  # pooled 3x3 by positions, as in HF
 
 BLOCK_SAMPLES = 7680
 AUDIO_K_MIN = 1
