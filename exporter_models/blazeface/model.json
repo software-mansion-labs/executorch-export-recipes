@@ -1,9 +1,12 @@
 {
-  "hf": "https://huggingface.co/software-mansion/react-native-executorch-blazeface",
-  "repo": "software-mansion/react-native-executorch-blazeface",
-  "config": "{backend}/config.json",
+  "hf": "https://huggingface.co/software-mansion/BlazeFace-ExecuTorch",
+  "config": "{backend}/{size}/config.json",
   "backends": [
     "xnnpack",
     "vulkan"
+  ],
+  "sizes": [
+    "back",
+    "short"
   ]
 }
