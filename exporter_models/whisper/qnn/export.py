@@ -79,6 +79,34 @@ def _soc_for(file_name: str) -> str:
     return _HEXAGON_SOC[version]
 
 
+def _static_qnn_partitioner_cls():
+    from executorch.backends.qualcomm.partition.qnn_partitioner import QnnPartitioner
+
+    class _StaticQnnPartitioner(QnnPartitioner):
+        """Keeps ops whole for the HTP only where their shapes are static.
+
+        ET 1.6 asks to keep ``aten.matmul`` undecomposed. The mel preprocessor's
+        matmul has the dynamic audio length, so QNN rejects it, and XNNPACK,
+        which takes the preprocessor, only accepts it decomposed.
+        """
+
+        def ops_to_not_decompose(self, ep):
+            ops, keep = super().ops_to_not_decompose(ep)
+
+            def static_only(node):
+                for arg in node.all_input_nodes:
+                    val = arg.meta.get("val")
+                    if hasattr(val, "shape") and any(
+                        isinstance(d, torch.SymInt) for d in val.shape
+                    ):
+                        return False
+                return keep(node) if keep else True
+
+            return ops, static_only
+
+    return _StaticQnnPartitioner
+
+
 def export(config: dict, out_dir: str) -> str:
     # Checked before the imports below: without the SDK those fail deep in the
     # QNN AOT chain with an unrelated-looking error.
@@ -88,7 +116,7 @@ def export(config: dict, out_dir: str) -> str:
             "AI Engine Direct SDK (see skills/backends/qnn)."
         )
 
-    from executorch.backends.qualcomm.partition.qnn_partitioner import QnnPartitioner
+    _StaticQnnPartitioner = _static_qnn_partitioner_cls()
     from executorch.backends.qualcomm.serialization.qc_schema import QcomChipset
     from executorch.backends.qualcomm.utils.utils import (
         QnnManagerContext,
@@ -164,6 +192,9 @@ def export(config: dict, out_dir: str) -> str:
     decoder_wrapper = vulkan._DecoderWrapper(
         decoder, model.dims.n_text_head, model.dims.n_audio_ctx, projection
     ).eval()
+    decoder_wrapper = vulkan._quantize_token_embedding(
+        decoder_wrapper, variant.get("embedding_quantize")
+    )
 
     n_cross_state = model.dims.n_text_layer * 2 * model.dims.n_audio_state
 
@@ -211,7 +242,15 @@ def export(config: dict, out_dir: str) -> str:
                 "decode": [],
             },
             partitioner={
-                "encode": [QnnPartitioner(compiler_specs), XnnpackPartitioner()],
+                # The K/V concat stays on the CPU: QAIRT 2.51 compiles a
+                # graph output this large (>~3.4M elements) into one that
+                # crashes the HTP at run time (err 1007; 2.47 was fine).
+                "encode": [
+                    _StaticQnnPartitioner(
+                        compiler_specs, skip_node_op_set={"aten.cat.default"}
+                    ),
+                    XnnpackPartitioner(),
+                ],
                 "decode": [XnnpackPartitioner()],
             },
             compile_config=qnn_edge_config(),

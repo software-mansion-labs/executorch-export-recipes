@@ -49,6 +49,10 @@ def _parse_quantize(spec: str | None) -> dict:
     return recipe
 
 
+def _body_linear(module, fqn: str) -> bool:
+    return isinstance(module, torch.nn.Linear) and fqn != "projection"
+
+
 def _quant_config(scheme: str):
     if scheme == "none":
         return None
@@ -108,12 +112,29 @@ def export(config: dict, out_dir: str) -> str:
             return self._encoder(log_mel.unsqueeze(0))
 
     class DecoderWrapper(torch.nn.Module):
+        """``TextDecoder.forward`` with the tied logit head as its own Linear.
+
+        Whisper reads logits off the token-embedding table. Exported as a matmul
+        against that table, the table lands in the file twice in fp32: once for
+        the lookup and once inside the XNNPACK delegate. Untying them lets each
+        copy be quantized on its own terms.
+        """
+
         def __init__(self, decoder):
             super().__init__()
             self.decoder = decoder
+            weight = decoder.token_embedding.weight.detach()
+            self.projection = torch.nn.Linear(weight.shape[1], weight.shape[0], bias=False)
+            with torch.no_grad():
+                self.projection.weight.copy_(weight)
 
         def forward(self, tokens: torch.LongTensor, positions: torch.LongTensor, encodings: torch.FloatTensor):
-            return self.decoder(tokens, positions, encodings)
+            decoder = self.decoder
+            x = decoder.token_embedding(tokens) + decoder.positional_embedding[positions]
+            x = x.to(encodings.dtype)
+            for block in decoder.blocks:
+                x = block(x, positions, xa=encodings, mask=decoder.mask)
+            return self.projection(decoder.ln(x)).float()
 
     size = config.get("size") or "tiny"
     torch_dtype = torch.float32
@@ -148,7 +169,30 @@ def export(config: dict, out_dir: str) -> str:
             for part, module in (("enc", encoder_wrapper), ("dec", decoder_wrapper)):
                 qcfg = _quant_config(recipe[part])
                 if qcfg is not None:
-                    quantize_(module, qcfg)
+                    quantize_(module, qcfg, filter_fn=_body_linear)
+
+            # The logit head is quantized only on request: it decides every token.
+            qcfg = _quant_config(config["variant"].get("projection_quantize", "none"))
+            if qcfg is not None:
+                quantize_(decoder_wrapper.projection, qcfg)
+
+        # The token-embedding lookup reads one row per step. Weight-only int8
+        # (quantized_decomposed::embedding_byte, a portable kernel in the RNE
+        # runtime) takes it from 4 to 1 byte per weight.
+        embedding_quantize = config["variant"].get("embedding_quantize")
+        if embedding_quantize:
+            from executorch.examples.models.llama.source_transformation.quantize import (
+                EmbeddingQuantHandler,
+            )
+
+            bits = {"int8": 8, "int4": 4}[embedding_quantize]
+            decoder_wrapper = EmbeddingQuantHandler(
+                decoder_wrapper,
+                bitwidth=bits,
+                group_size=None,
+                packed=bits == 4,
+                precision=torch_dtype,
+            ).quantized_model()
 
     SAMPLE_RATE = 16000
     encode_inputs = (torch.randn(16 * SAMPLE_RATE, dtype=torch_dtype),)

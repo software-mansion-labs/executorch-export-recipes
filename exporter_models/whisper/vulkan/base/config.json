@@ -75,6 +75,7 @@
       "file": "whisper_base_vulkan_int8.pte",
       "precision": "int8",
       "quantized": true,
+      "embedding_quantize": "int8",
       "default": true,
       "methods": {
         "decode": {
