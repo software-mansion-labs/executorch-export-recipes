@@ -1,0 +1,245 @@
+{
+  "forward": {
+    "inputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "int64",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "range",
+            "range": {
+              "min": 2,
+              "max": 887,
+              "step": 1
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "uint8",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "range",
+            "range": {
+              "min": 2,
+              "max": 887,
+              "step": 1
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "int64",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 32
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "uint8",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 32
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "int64",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 375
+          },
+          {
+            "kind": "constant",
+            "value": 1024
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "int64",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 32
+          }
+        ]
+      }
+    ],
+    "runtimeConstraints": [
+      {
+        "kind": "equality",
+        "dims": [
+          {
+            "paramSide": "input",
+            "tensorIdx": 0,
+            "dimIdx": 1
+          },
+          {
+            "paramSide": "input",
+            "tensorIdx": 1,
+            "dimIdx": 1
+          }
+        ]
+      }
+    ]
+  },
+  "encode_vision": {
+    "inputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 3
+          },
+          {
+            "kind": "constant",
+            "value": 256
+          },
+          {
+            "kind": "constant",
+            "value": 256
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 375
+          },
+          {
+            "kind": "constant",
+            "value": 1024
+          }
+        ]
+      }
+    ],
+    "runtimeConstraints": []
+  },
+  "encode_audio": {
+    "inputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "range",
+            "range": {
+              "min": 7,
+              "max": 375,
+              "step": 1
+            }
+          },
+          {
+            "kind": "constant",
+            "value": 1280
+          }
+        ]
+      },
+      {
+        "kind": "Tensor",
+        "dtype": "int64",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "kind": "Tensor",
+        "dtype": "float32",
+        "shape": [
+          {
+            "kind": "constant",
+            "value": 1
+          },
+          {
+            "kind": "constant",
+            "value": 375
+          },
+          {
+            "kind": "constant",
+            "value": 1024
+          }
+        ]
+      }
+    ],
+    "runtimeConstraints": []
+  }
+}
