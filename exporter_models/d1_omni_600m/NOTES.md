@@ -35,6 +35,23 @@ audio linear layers. The default 8da8w variant uses per-channel int8 weights and
 8da4w uses int4 weights in groups of 32. The embedding, vision encoder,
 projector and decision head stay in FP32.
 
+### Qualcomm QNN
+
+Build on x86-64 Linux with the [QNN setup](../../skills/backends/qnn/SKILL.md)
+and the [Software Mansion ExecuTorch fork](https://github.com/software-mansion-labs/executorch/tree/d99742545775bf316efdad4b374db9354200d0c5)
+with QNN and XNNPACK enabled. The tested environment used Python 3.11,
+PyTorch 2.15.0 CPU, TorchAO 0.18.0, Transformers 5.14.1 and QAIRT 2.51.0.260929.
+
+```sh
+PYTHONPATH="src:$PYTHONPATH" python -m exporter.cli export d1_omni_600m \
+  --backend qnn --all-variants --output-dir exports/d1_omni_600m/qnn
+```
+
+The [QNN programs](https://huggingface.co/software-mansion/d1-omni-600M-ExecuTorch/tree/main/qnn)
+target Hexagon v69, v73, v75, v79 and v81. Without `--all-variants`, the
+default is v81. Match the filename suffix to the device's Hexagon version.
+Only image requests use the HTP. Text and audio requests run on the CPU.
+
 ## Backend selection
 
 The [published programs](https://huggingface.co/software-mansion/d1-omni-600M-ExecuTorch/tree/v1.1.0-dev)
@@ -44,6 +61,7 @@ devices with a bounded MLX cache. The other exports are for comparison.
 | Backend | Decision backbone | Vision tower and projector | Audio |
 | --- | --- | --- | --- |
 | xnnpack | XNNPACK | XNNPACK FP32 | XNNPACK |
+| qnn | XNNPACK 8da8w | QNN FP16 | XNNPACK 8da8w |
 | vulkan | XNNPACK 8da8w | Vulkan FP16 | XNNPACK 8da8w |
 | coreml | XNNPACK 8da8w | Core ML FP16 | XNNPACK 8da8w |
 | mlx | MLX 8-bit weights | Core ML FP16 | XNNPACK 8da8w |

@@ -1,0 +1,612 @@
+{
+  "model": "d1_omni_600m",
+  "family": "lfm2",
+  "capabilities": [
+    "classification"
+  ],
+  "backend": "qnn",
+  "license": "other",
+  "tokenizer": "tokenizer.json",
+  "variants": [
+    {
+      "file": "d1_omni_600m_qnn_8da8w_v69.pte",
+      "precision": "8da8w",
+      "quantized": true,
+      "default": false,
+      "methods": {
+        "forward": {
+          "inputs": [
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            },
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                32
+              ]
+            }
+          ]
+        },
+        "encode_vision": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                3,
+                256,
+                256
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        },
+        "encode_audio": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1280
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "file": "d1_omni_600m_qnn_8da8w_v73.pte",
+      "precision": "8da8w",
+      "quantized": true,
+      "default": false,
+      "methods": {
+        "forward": {
+          "inputs": [
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            },
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                32
+              ]
+            }
+          ]
+        },
+        "encode_vision": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                3,
+                256,
+                256
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        },
+        "encode_audio": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1280
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "file": "d1_omni_600m_qnn_8da8w_v75.pte",
+      "precision": "8da8w",
+      "quantized": true,
+      "default": false,
+      "methods": {
+        "forward": {
+          "inputs": [
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            },
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                32
+              ]
+            }
+          ]
+        },
+        "encode_vision": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                3,
+                256,
+                256
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        },
+        "encode_audio": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1280
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "file": "d1_omni_600m_qnn_8da8w_v79.pte",
+      "precision": "8da8w",
+      "quantized": true,
+      "default": false,
+      "methods": {
+        "forward": {
+          "inputs": [
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            },
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                32
+              ]
+            }
+          ]
+        },
+        "encode_vision": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                3,
+                256,
+                256
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        },
+        "encode_audio": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1280
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "file": "d1_omni_600m_qnn_8da8w_v81.pte",
+      "precision": "8da8w",
+      "quantized": true,
+      "default": true,
+      "methods": {
+        "forward": {
+          "inputs": [
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                887
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "uint8",
+              "shape": [
+                1,
+                32
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            },
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                32
+              ]
+            }
+          ]
+        },
+        "encode_vision": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                3,
+                256,
+                256
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        },
+        "encode_audio": {
+          "inputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1280
+              ]
+            },
+            {
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "dtype": "float32",
+              "shape": [
+                1,
+                375,
+                1024
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -74,8 +74,9 @@ class Decision(nn.Module):
 class Image(nn.Module):
     """Project one normalized CHW image to the backbone's media slots."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, *, qnn=False):
         super().__init__()
+        self.qnn = qnn
         vision = load_source("vision")
         self.vision = vision.Vision(
             cfg["vision_config"], cfg["projector_hidden_size"], HIDDEN_SIZE
@@ -84,11 +85,12 @@ class Image(nn.Module):
     def forward(self, pixels):
         # One 256x256 RGB crop matches the native 16x16 position grid.
         x = pixels.permute(0, 2, 3, 1)
-        x = (
-            x.reshape(1, 16, 16, 16, 16, 3)
-            .permute(0, 1, 3, 2, 4, 5)
-            .reshape(1, 256, 768)
-        )
+        if self.qnn:
+            # HTP rejects rank-six views. Fold each 16-pixel RGB row into 48 values.
+            x = x.reshape(16, 16, 16, 48).permute(0, 2, 1, 3)
+        else:
+            x = x.reshape(1, 16, 16, 16, 16, 3).permute(0, 1, 3, 2, 4, 5)
+        x = x.reshape(1, 256, 768)
         tower = self.vision.tower
         h = (
             tower.embeddings.patch_embedding(x)
@@ -233,11 +235,20 @@ def prepare_mlx(decision):
 
 def trace_methods(precision, backend):
     """Trace three entry points into a single mandatory multimodal program."""
+    fastpath = torch.backends.mha.get_fastpath_enabled()
+    try:
+        torch.backends.mha.set_fastpath_enabled(False)
+        return _trace_methods(precision, backend)
+    finally:
+        torch.backends.mha.set_fastpath_enabled(fastpath)
+
+
+def _trace_methods(precision, backend):
     cfg = json.loads(source("config.json").read_text())
     with torch.device("meta"):
         decision = Decision(cfg)
 
-    image = Image(cfg)
+    image = Image(cfg, qnn=backend == "qnn")
     speech = Speech(cfg)
     with safe_open(source("model.safetensors"), framework="pt") as weights:
         for model in (decision, image, speech):
@@ -289,7 +300,10 @@ def trace_methods(precision, backend):
     length = torch.export.Dim("tokens", min=2, max=MAX_SEQUENCE)
     shapes = ({1: length}, {1: length}, {}, {}, {}, {}, {})
     pixels = torch.zeros(1, 3, 256, 256)
-    blocks = torch.zeros(1, 25, SAMPLES_PER_SLOT)
+    # With the QNN toolchain a 25-slot trace caps the audio allocation at 40
+    # slots. A 24-second example preserves the full 375-slot dynamic range.
+    slots = 300 if backend == "qnn" else 25
+    blocks = torch.zeros(1, slots, SAMPLES_PER_SLOT)
     audio_length = torch.export.Dim("audio_slots", min=7, max=MEDIA_SLOTS)
 
     return {
@@ -299,7 +313,7 @@ def trace_methods(precision, backend):
         "encode_vision": torch.export.export(image, (pixels,), strict=True),
         "encode_audio": torch.export.export(
             speech,
-            (blocks, torch.tensor([32000])),
+            (blocks, torch.tensor([slots * SAMPLES_PER_SLOT])),
             dynamic_shapes=({1: audio_length}, {}),
             strict=True,
         ),
@@ -341,12 +355,7 @@ def build(backend: str, config: dict, out_dir: str) -> str:
 
     schema = load_and_validate_schema(ROOT / "schema.json")
 
-    fastpath = torch.backends.mha.get_fastpath_enabled()
-    try:
-        torch.backends.mha.set_fastpath_enabled(False)
-        methods = trace_methods(config["variant"]["precision"], backend)
-    finally:
-        torch.backends.mha.set_fastpath_enabled(fastpath)
+    methods = trace_methods(config["variant"]["precision"], backend)
 
     partitions = {name: [XnnpackPartitioner()] for name in methods}
     if backend != "xnnpack":
@@ -373,6 +382,10 @@ def build(backend: str, config: dict, out_dir: str) -> str:
         constant_methods={"get_model_schema": schema},
     ).to_executorch()
 
+    return write_program(program, config, out_dir)
+
+
+def write_program(program, config: dict, out_dir: str) -> str:
     out = Path(out_dir) / config["variant"]["file"]
     out.parent.mkdir(parents=True, exist_ok=True)
 
