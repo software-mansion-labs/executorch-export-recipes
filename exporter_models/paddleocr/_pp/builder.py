@@ -51,6 +51,11 @@ def load_det():
     for mod in det.modules():                    # nearest->bilinear: 1 blob on XNNPACK
         if hasattr(mod, "interpolate_mode"):
             mod.interpolate_mode = "bilinear"
+        # The stem's MaxPool2d(2, stride=1, ceil_mode=True): ceil_mode is a no-op at
+        # stride 1, but it keeps the pool unquantized, and ET 1.6 XNNPACK then lowers
+        # its int8-in/fp32-out pad, which fails to load (StaticConstantPad).
+        if isinstance(mod, torch.nn.MaxPool2d) and mod.ceil_mode and mod.stride in (1, (1, 1)):
+            mod.ceil_mode = False
     return det
 
 
