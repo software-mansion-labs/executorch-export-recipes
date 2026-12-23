@@ -1,0 +1,21 @@
+# ExecuTorch 1.6 env for the lfm2_5_embedding_350m XNNPACK export only; other backends keep ../pyproject.toml.
+#   uv run --project exporter_models/lfm2_5_embedding_350m/xnnpack exporter export lfm2_5_embedding_350m --backend xnnpack --output-dir <dir>
+# 1.6 lowers more of the graph to XNNPACK than 1.4.1 (see docs/executorch-1.6-xnnpack.md).
+[project]
+name = "exporter-model-lfm2-5-embedding-350m-xnnpack"
+version = "0"
+requires-python = "==3.11.*"  # executorch 1.6.0 ships cp311+ wheels only
+dependencies = [
+    "exporter",
+    "torch==2.15.0",
+    "executorch==1.6.0",
+    "transformers==5.14.1",
+    "safetensors==0.8.0",
+    "torchao==0.18.0",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+exporter = { path = "../../..", editable = true }

@@ -51,3 +51,19 @@ def require_mlx_runtime_fork() -> None:
             "Overlay the fork's backends/mlx into the env and regenerate the "
             "bindings -- see the model's NOTES.md."
         )
+
+
+def addmm_to_linear(exported_program):
+    """`AddmmToLinearTransform` for one method's program.
+
+    From ExecuTorch 1.6 the pass rewrites a matmul whose weight is a parameter
+    only when it is given the owning program; without it such matmuls stay
+    `mm`, which XNNPACK rejects ("Expected weight to be a static param") and
+    which then runs as a slow portable kernel. 1.4.1 takes no argument.
+    """
+    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+
+    try:
+        return AddmmToLinearTransform(exported_program)
+    except TypeError:
+        return AddmmToLinearTransform()

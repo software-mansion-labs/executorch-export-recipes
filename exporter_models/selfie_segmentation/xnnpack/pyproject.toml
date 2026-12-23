@@ -1,0 +1,20 @@
+# ExecuTorch 1.6 env for the selfie_segmentation XNNPACK export only; other backends keep ../pyproject.toml.
+#   uv run --project exporter_models/selfie_segmentation/xnnpack exporter export selfie_segmentation --backend xnnpack --output-dir <dir>
+# 1.6 lowers more of the graph to XNNPACK than 1.4.1 (see docs/executorch-1.6-xnnpack.md).
+[project]
+name = "exporter-model-selfie-segmentation-xnnpack"
+version = "0"
+requires-python = "==3.11.*"  # executorch 1.6.0 ships cp311+ wheels only
+dependencies = [
+    "exporter",
+    "torch==2.15.0",
+    "executorch==1.6.0",
+    "safetensors==0.8.0",
+    "torchao==0.18.0",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+exporter = { path = "../../..", editable = true }

@@ -126,11 +126,15 @@ def export(config: dict, out_dir: str) -> str:
     cfg.export.max_context_length = consts["get_max_context_len"]
     cfg.export.output_name = out_path
 
+    import functools
+
     import torch
     from executorch.examples.models.llama.llama_transformer import Transformer
 
     original_forward = Transformer.forward
 
+    # wraps keeps forward's signature: torch.export binds dynamic_shapes to it.
+    @functools.wraps(original_forward)
     def forward_float32(self, *args, **kwargs):
         logits = original_forward(self, *args, **kwargs)
         return logits.to(torch.float32)

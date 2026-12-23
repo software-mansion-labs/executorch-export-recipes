@@ -299,16 +299,16 @@ def build_and_lower(backend, out_path):
         # MIXED-DELEGATE: Vulkan fp16 for the net; the two 256->4 box heads stay on
         # CPU (Xclipse mis-computes them) and run the FAST XNNPACK kernel via the
         # appended partitioner (addmm->linear so XNNPACK claims those matmuls).
-        from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+        from exporter.backends import addmm_to_linear
         partitioner = [vulkan.partitioner(force_fp16=True, nn_module_blocklist=vk_blocklist),
                        xnnpack.partitioner()]
-        passes = [AddmmToLinearTransform()]
+        passes = [addmm_to_linear(ep)]
         cc = EdgeCompileConfig(_check_ir_validity=False,
                                _core_aten_ops_exception_list=[torch.ops.aten.linear.default])
     else:  # xnnpack fp32 (bit-exact; int8/int4 lose whole boxes)
-        from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+        from exporter.backends import addmm_to_linear
         partitioner = xnnpack.layout_partitioner("none")
-        passes = [AddmmToLinearTransform()]
+        passes = [addmm_to_linear(ep)]
         cc = EdgeCompileConfig(_check_ir_validity=False,
                                _core_aten_ops_exception_list=[torch.ops.aten.linear.default])
 

@@ -49,7 +49,7 @@ def export(config: dict, out_dir: str) -> str:
 
         # 8da8w-pc: int8 per-channel weights; 8da4w (int4, group 32) costs more
         # SQuAD passage-retrieval top-1 (0.45 / 0.80 points on the two mpnets).
-        scheme = variant.get("quantize", "8da4w")
+        scheme = variant.get("quantize") or "8da4w"
         assert scheme in ("8da8w-pc", "8da4w"), scheme
         qcfg = Int8DynamicActivationIntxWeightConfig(
             weight_dtype=torch.int8, weight_granularity=PerAxis(0)

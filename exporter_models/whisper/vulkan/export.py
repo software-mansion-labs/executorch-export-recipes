@@ -221,7 +221,7 @@ class _DecoderWrapper(torch.nn.Module):
 
 
 def export(config: dict, out_dir: str) -> str:
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.backends.vulkan.partitioner.vulkan_partitioner import (
         VulkanPartitioner,
     )
@@ -335,7 +335,7 @@ def export(config: dict, out_dir: str) -> str:
         compile_config=EdgeCompileConfig(
             _core_aten_ops_exception_list=[torch.ops.aten.linear.default],
         ),
-        transform_passes=[AddmmToLinearTransform()],
+        transform_passes={"encode": [addmm_to_linear(exported_encode)], "decode": [addmm_to_linear(exported_decode)]},
         constant_methods={"get_model_schema": schema_json},
     ).to_executorch()
 

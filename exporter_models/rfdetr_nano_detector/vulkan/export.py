@@ -57,7 +57,7 @@ def _detach_propagated_constants(ep):
 
 
 def _lower(exported):
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.backends.vulkan.partitioner.vulkan_partitioner import (
         VulkanPartitioner,
     )
@@ -65,7 +65,7 @@ def _lower(exported):
 
     return to_edge_transform_and_lower(
         exported,
-        transform_passes=[AddmmToLinearTransform()],
+        transform_passes=[addmm_to_linear(exported)],
         partitioner=[VulkanPartitioner(compile_options={"force_fp16": True})],
         compile_config=EdgeCompileConfig(
             _core_aten_ops_exception_list=[torch.ops.aten.linear.default],
