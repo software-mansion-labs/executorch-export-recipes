@@ -75,7 +75,7 @@ def _quant_config(scheme: str):
 
 def export(config: dict, out_dir: str) -> str:
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.exir import to_edge_transform_and_lower, EdgeCompileConfig
     from torch.export import Dim
     from transformers import AutoProcessor
@@ -185,7 +185,9 @@ def export(config: dict, out_dir: str) -> str:
         compile_config=EdgeCompileConfig(
             _core_aten_ops_exception_list=[torch.ops.aten.linear.default],
         ),
-        transform_passes=[AddmmToLinearTransform()],
+        # ET 1.6 only turns a matmul on a parameter into linear when it gets the
+        # owning program; without it decode's logits mm stays portable (~2.5x slower).
+        transform_passes={name: [addmm_to_linear(ep)] for name, ep in methods.items()},
         constant_methods={"get_model_schema": schema_json},
     ).to_executorch()
 

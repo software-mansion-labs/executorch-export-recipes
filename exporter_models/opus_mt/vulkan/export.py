@@ -32,7 +32,7 @@ def _load(name: str):
 
 
 def export(config: dict, out_dir: str) -> str:
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.backends.vulkan.partitioner.vulkan_partitioner import VulkanPartitioner
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.exir import EdgeCompileConfig, ExecutorchBackendConfig, to_edge_transform_and_lower
@@ -78,7 +78,7 @@ def export(config: dict, out_dir: str) -> str:
             "decode": [XnnpackPartitioner()],
         },
         compile_config=EdgeCompileConfig(_core_aten_ops_exception_list=[torch.ops.aten.linear.default]),
-        transform_passes=[AddmmToLinearTransform()],
+        transform_passes={n: [addmm_to_linear(ep)] for n, ep in methods.items()},
         constant_methods={"get_model_schema": marian.schema_json(schema)},
     ).to_executorch(ExecutorchBackendConfig(run_reinplace_pass=True))
 

@@ -35,14 +35,14 @@ class _RFDETRSegmentationWrapper(nn.Module):
 
 
 def _lower(exported, backend: str, precision: str = "fp16"):
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.backends.vulkan.partitioner.vulkan_partitioner import (
         VulkanPartitioner,
     )
     from executorch.exir import EdgeCompileConfig, to_edge_transform_and_lower
     return to_edge_transform_and_lower(
         exported,
-        transform_passes=[AddmmToLinearTransform()],
+        transform_passes=[addmm_to_linear(exported)],
         partitioner=[
             VulkanPartitioner(
                 compile_options={"force_fp16": True} if precision == "fp16" else {}

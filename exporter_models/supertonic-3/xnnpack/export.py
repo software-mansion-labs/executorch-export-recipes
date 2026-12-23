@@ -182,7 +182,7 @@ def _submodel_for(file_name: str) -> str:
 
 
 def export(config: dict, out_dir: str):
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.exir import EdgeCompileConfig, to_edge_transform_and_lower
 
@@ -222,7 +222,7 @@ def export(config: dict, out_dir: str):
                         _check_ir_validity=False,
                         _core_aten_ops_exception_list=[torch.ops.aten.linear.default],
                     ),
-                    transform_passes=[AddmmToLinearTransform()],
+                    transform_passes=[addmm_to_linear(ep)],
                     constant_methods={"get_model_schema": sub_schema_json},
                 ).to_executorch()
 

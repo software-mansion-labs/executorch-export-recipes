@@ -43,7 +43,7 @@ def _quantize_linears(module: nn.Module, scheme: str):
 
 
 def export(config: dict, out_dir: str) -> str:
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.exir import EdgeCompileConfig, to_edge_transform_and_lower
 
@@ -58,7 +58,7 @@ def export(config: dict, out_dir: str) -> str:
 
     program = to_edge_transform_and_lower(
         ep,
-        transform_passes=[AddmmToLinearTransform()],
+        transform_passes=[addmm_to_linear(ep)],
         partitioner=[XnnpackPartitioner()],
         compile_config=EdgeCompileConfig(
             _core_aten_ops_exception_list=[torch.ops.aten.linear.default],

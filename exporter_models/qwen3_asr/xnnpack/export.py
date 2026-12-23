@@ -65,7 +65,7 @@ def _linear_config(scheme: str):
 
 
 def export(config: dict, out_dir: str) -> str:
-    from executorch.backends.transforms.addmm_mm_to_linear import AddmmToLinearTransform
+    from exporter.backends import addmm_to_linear
     from executorch.backends.xnnpack.partition.config.xnnpack_config import ConfigPrecisionType
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.examples.models.llama.source_transformation.custom_kv_cache import (
@@ -170,10 +170,10 @@ def export(config: dict, out_dir: str) -> str:
             "text_decoder": dq_first,
         },
         transform_passes={
-            "preprocess": [AddmmToLinearTransform()],
-            "audio_encoder": [AddmmToLinearTransform()],
-            "token_embedding": [AddmmToLinearTransform()],
-            "text_decoder": [AddmmToLinearTransform(), passes.RemoveInversePermutePairs()],
+            "preprocess": [addmm_to_linear(ep_pre)],
+            "audio_encoder": [addmm_to_linear(ep_enc)],
+            "token_embedding": [addmm_to_linear(ep_tok)],
+            "text_decoder": [addmm_to_linear(ep_dec), passes.RemoveInversePermutePairs()],
         },
         compile_config=EdgeCompileConfig(
             _check_ir_validity=False,
