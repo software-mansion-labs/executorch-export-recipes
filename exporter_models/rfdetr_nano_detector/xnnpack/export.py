@@ -72,6 +72,8 @@ def export(config: dict, out_dir: str) -> str:
     resolution = model.model.resolution
 
     wrapper = _RFDETRDetectionWrapper(actual, resolution).eval()
+    from exporter.attention import split_mha_in_proj
+    split_mha_in_proj(wrapper)
     if variant.get("quantize"):
         _quantize_linears(wrapper, variant["quantize"])
     example = (torch.randn(1, 3, resolution, resolution, dtype=torch.float32),)

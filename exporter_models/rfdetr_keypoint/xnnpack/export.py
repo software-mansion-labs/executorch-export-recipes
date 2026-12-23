@@ -49,6 +49,8 @@ def export(config: dict, out_dir: str) -> str:
 
     wrapper, example = _load_model().build_wrapper()
     variant = config["variant"]
+    from exporter.attention import split_mha_in_proj
+    split_mha_in_proj(wrapper)
     if variant.get("quantize"):
         _quantize_linears(wrapper, variant["quantize"])
     # torchao's quantized weights cannot be traced under inference_mode
